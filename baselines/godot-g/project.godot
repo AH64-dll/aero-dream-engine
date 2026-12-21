@@ -1,0 +1,11 @@
+config_version=5
+[application]
+config/name="Aero Dream - Flooded Lobby"
+run/main_scene="res://lobby.tscn"
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=540
+[physics]
+common/physics_ticks_per_second=60
+[rendering]
+renderer/rendering_method="gl_compatibility"

@@ -1,0 +1,31 @@
+trial 0
+trial 20
+trial 40
+trial 60
+trial 80
+A3 median 119.1401 p95 136.5859
+A4 median 1.1054 p95 1.4081
+A5 median 0.0003 p95 0.0006
+A6 median 120.2792 p95 137.6087
+A7 median 16.541 p95 40.216
+B3 median 71.9915 p95 79.2934
+B4 median 3.2925 p95 3.8201
+B5 median 0.1617 p95 0.2204
+B6 median 75.3963 p95 82.9824
+B7 median 121.1745 p95 182.405
+B RSS KiB 3372 27280
+data_roundtrip_us median 8.9415 p95 17.703
+rejected invalid data
+rejected abi ('abi', 2, 26, 2, 23, 135536)
+rejected schema ('schema', 2, 26, 2, 23, 157719)
+rejected size ('size', 2, 26, 2, 23, 170984)
+rejected behavior ('behavior', 2, 26, 2, 23, 180151)
+rejected symbol ('symbol', 2, 26, 2, 23, 113074)
+rejected revision ('revision', 2, 26, 2, 23, 162047)
+reverted code, kept HP
+A ns/item 1 median 2.1095 p95 2.329
+B ns/item 1 median 2.5751 p95 2.7207
+A ns/item 256 median 0.576 p95 0.6604
+B ns/item 256 median 0.6108 p95 0.6879
+A ns/item 4096 median 0.6027 p95 0.6312
+B ns/item 4096 median 0.61 p95 0.7368

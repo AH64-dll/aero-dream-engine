@@ -1,0 +1,3 @@
+rollovers 12 median ms 1.027585 max ms 1.186044
+active RSS KiB min, max, last 2476 4520 3348
+abort during candidate verification, active revision 2 still applied hit 26 -> 23

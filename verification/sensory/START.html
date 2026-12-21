@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aero Dream • Your observations</title>
+<style>
+:root{font:17px system-ui;color:#ebf2fa;background:#0d1727}main{width:min(900px,91vw);margin:4rem auto}
+h1{font-size:clamp(2rem,6vw,3.8rem);letter-spacing:-.06em;margin-bottom:.3rem}h2{margin:.4rem 0}
+section{padding:1.2rem;margin-top:1.5rem;border:1px solid #38546c;border-radius:14px;background:#14263a}
+small,p{color:#c1d7eb;line-height:1.55}header p{max-width:68ch}label{display:block;margin:.5rem 0}
+video,audio,textarea{width:100%}video{background:#060b18;max-height:58vh}textarea,select,input{font:inherit}
+textarea{box-sizing:border-box;border-radius:6px;background:#0d1727;color:#fff;border:1px solid #667889;padding:.6rem}
+select{max-width:100%;padding:.35rem}button{font:inherit;background:#bae8ee;padding:.65rem 1rem;border:0;border-radius:6px;cursor:pointer}
+fieldset{border:0;padding:0}summary{cursor:pointer}.tag{color:#91d7da;font-weight:650}#saved{padding-left:1rem}
+</style>
+<main>
+<header>
+<small class="tag">AERO DREAM · LOCAL REVIEW</small>
+<h1>What did you notice?</h1>
+<p>Two short pairs from the game. Play each sample at least once from start to end. Nothing is uploaded and there are no right answers about how it feels. If you can't tell, say so.</p>
+</header>
+<form id="vote">
+<section>
+<h2>01. Moving picture</h2>
+<p>Watch both clips in the same player size. What stands out when the view moves? Note anything that seems to lag, flicker, change unexpectedly, or feel steady. If possible name the thing you noticed and roughly when.</p>
+<details open><summary>Sample A</summary><video controls preload="metadata" src="visual-A.mp4" muted playsinline></video></details>
+<details><summary>Sample B</summary><video controls preload="metadata" src="visual-B.mp4" muted playsinline></video></details>
+<label for="picture">Which is easier to look at while the view moves?</label>
+<select id="picture" name="picture" required><option value="">Choose a response…</option><option>A</option><option>B</option><option>No preference</option><option>Did not notice a difference</option><option>Cannot judge on this display</option></select>
+<label for="picture_note">What did you see?</label><textarea id="picture_note" name="picture_note" rows="2" maxlength="1200"></textarea>
+</section>
+<section>
+<h2>02. Sound</h2>
+<p>Set one comfortable volume and keep it the same for both samples. Keep any playback enhancement the same. Listen in a quiet place if you can. What sound, if any, appeared or went away, and was it comfortable to listen to?</p>
+<label>Sample A</label><audio controls preload="metadata" src="audio-A.wav"></audio>
+<label>Sample B</label><audio controls preload="metadata" src="audio-B.wav"></audio>
+<label for="sound">Which sounded clearer or more comfortable?</label>
+<select id="sound" name="sound" required><option value="">Choose a response…</option><option>A</option><option>B</option><option>No preference</option><option>Did not notice a difference</option><option>Cannot judge on this device</option></select>
+<label for="sound_note">What did you hear?</label><textarea id="sound_note" name="sound_note" rows="2" maxlength="1200"></textarea>
+<label for="hardware">Display and audio device used (optional; do not include personal details)</label><input id="hardware" name="hardware" type="text" maxlength="150">
+</section>
+<p><button>Save observations locally</button><span id="saved" role="status"></span></p>
+</form>
+</main>
+<script>
+let media = [...document.querySelectorAll('video,audio')];
+const finished = new Set();
+media.forEach(el => el.addEventListener('ended',()=>finished.add(el.getAttribute('src'))));
+const vote = document.getElementById('vote');
+vote.addEventListener('submit', e=>{
+  e.preventDefault();
+  const result = {session:"SESSION_TOKEN", observations:Object.fromEntries(new FormData(vote)),
+    completed_samples:[...finished]};
+  const b = new Blob([JSON.stringify(result,null,2)+'\n'],{type:'application/json'});
+  const a = Object.assign(document.createElement('a'),{href:URL.createObjectURL(b),download:'Aero-Dream-observations.json'});
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  document.getElementById('saved').textContent='Your browser saved a local file.';
+});
+media.forEach(active=>active.addEventListener('play',()=>media.forEach(other=>{if(other!==active)other.pause();})));
+</script>

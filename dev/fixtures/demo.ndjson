@@ -1,0 +1,11 @@
+{"protocol":1,"session":"author1","request":"q1","op":"discover","topic":"fog"}
+{"protocol":1,"session":"author1","request":"q2","op":"discover","topic":"sword"}
+{"protocol":1,"session":"author1","request":"q3","op":"stage","base":1,"edits":[{"key":"lobby.fog/density","value":50},{"key":"ren.combo.a/start","value":6}]}
+{"protocol":1,"session":"author1","request":"q4","op":"apply","base":1,"tx":"t1"}
+{"protocol":1,"session":"author1","request":"q4","op":"apply","base":1,"tx":"t1"}
+{"protocol":1,"session":"author1","request":"q4","op":"apply","base":2,"tx":"t1"}
+{"protocol":1,"session":"author1","request":"q5","op":"capture","revision":1,"tx":"t1"}
+{"protocol":1,"session":"author1","request":"q6","op":"capture","revision":2,"tx":"t1"}
+{"protocol":1,"session":"author1","request":"q7","op":"test","tx":"t1"}
+{"protocol":1,"session":"author1","request":"q8","op":"promote","base":2,"tx":"t1"}
+{"protocol":1,"session":"author1","request":"q9","op":"rollback","base":2,"tx":"t1"}

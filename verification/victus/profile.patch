@@ -1,0 +1,148 @@
+--- a/presentation/src/pbr.rs
++++ b/presentation/src/pbr.rs
+@@ -28,6 +28,7 @@
+     pub hud_pack_micros: u64,
+ }
+ pub struct OfflineRenderer {
++    timestamps: Option<[td::context::NativeQuery; 4]>,
+     last_timing: FrameTiming,
+     models: ManuallyDrop<HashMap<Key, td::Gm<td::Mesh, td::PhysicalMaterial>>>,
+     overlay: ManuallyDrop<overlay::Pipeline>,
+@@ -68,6 +69,7 @@
+             art: None,
+             last_frame: None,
+             last_timing: FrameTiming::default(),
++            timestamps: None,
+             width,
+             height,
+             driver,
+@@ -175,6 +177,63 @@
+         };
+         self.render_inner(view, Some((zone, reduced_motion)), true, Surface::Active)?
+             .ok_or_else(|| "capture unavailable".into())
++    }
++    /// Optional paired native profiling. World-only (including sky, art and geometry) is identical
++    /// in the two arms; HUD compositing/presentation are intentionally not timed here.
++    /// Timestamps bracket true GL commands; synchronous query harvest makes profiling cost explicit.
++    pub fn timed_area(
++        &mut self,
++        view: &SceneView,
++        area: &str,
++        reduced: bool,
++        capture: bool,
++    ) -> Result<(FrameTiming, Option<[u64; 3]>), String> {
++        if view.prompt.is_some() {
++            return Err("matched world-only profile requires HUD off".into());
++        }
++        let zone = match area {
++            "deep-end" => 0,
++            "dream-lab" => 1,
++            "neighborhood" => 2,
++            "lullaby" => 3,
++            "arcade" => 4,
++            "broken-sky" => 5,
++            _ => return Err("invalid profile zone".into()),
++        };
++        self.owner.bind()?;
++        if self.timestamps.is_none() {
++            let mut q = Vec::new();
++            unsafe {
++                for _ in 0..4 {
++                    match self.ctx.create_query() {
++                        Ok(x) => q.push(x),
++                        Err(_) => break,
++                    }
++                }
++            }
++            if q.len() == 4 {
++                self.timestamps = q.try_into().ok()
++            } else {
++                unsafe {
++                    for x in q {
++                        self.ctx.delete_query(x)
++                    }
++                }
++            }
++        }
++        self.render_inner(view, Some((zone, reduced)), capture, Surface::Active)?;
++        let gpu = self.timestamps.map(|q| {
++            let ns = q.map(|t| unsafe {
++                self.ctx
++                    .get_query_parameter_u64(t, td::context::QUERY_RESULT)
++            });
++            [
++                ns[1].saturating_sub(ns[0]),
++                ns[2].saturating_sub(ns[1]),
++                ns[3].saturating_sub(ns[2]),
++            ]
++        });
++        Ok((self.last_timing, gpu))
+     }
+     pub fn last_timing(&self) -> FrameTiming {
+         self.last_timing
+@@ -231,6 +290,9 @@
+         let amb = td::AmbientLight::new(ctx, 0.65, td::Srgba::WHITE);
+         let lights: [&dyn td::Light; 2] = [&amb, &sun];
+         let rt = td::RenderTarget::screen(ctx, w, h);
++        if let Some(q) = self.timestamps {
++            unsafe { ctx.query_counter(q[0], td::context::TIMESTAMP) }
++        }
+         rt.clear(td::ClearState::color_and_depth(
+             view.sky[0],
+             view.sky[1],
+@@ -245,6 +307,9 @@
+             if let Some(ref sky) = *self.sky {
+                 sky.draw(ca, zone, view.tag.tick, reduced, w, h)
+             }
++        }
++        if let Some(q) = self.timestamps {
++            unsafe { ctx.query_counter(q[1], td::context::TIMESTAMP) }
+         }
+         let extra = match (self.art.as_ref(), zone) {
+             (Some(a), Some((z, r))) => a.extras(z, view.tag.tick, r),
+@@ -338,8 +403,14 @@
+             m.set_transformation(tr);
+             rt.render(&cam, [&*m], &lights);
+         }
++        if let Some(q) = self.timestamps {
++            unsafe { ctx.query_counter(q[2], td::context::TIMESTAMP) }
++        }
+         if let Some(stage) = ov {
+             stage.draw(w, h)?;
++        }
++        if let Some(q) = self.timestamps {
++            unsafe { ctx.query_counter(q[3], td::context::TIMESTAMP) }
+         }
+         let submit = t0.elapsed().as_micros() as u64;
+         self.last_timing = FrameTiming {
+@@ -398,6 +469,11 @@
+         // GL context current. On device loss leak host wrappers rather than delete unrelated GL object names.
+         if self.owner.prepare_destroy().is_ok() {
+             unsafe {
++                if let Some(q) = self.timestamps.take() {
++                    for t in q {
++                        self.ctx.delete_query(t)
++                    }
++                }
+                 ManuallyDrop::drop(&mut self.models);
+                 ManuallyDrop::drop(&mut self.sky);
+                 ManuallyDrop::drop(&mut self.overlay);
+--- a/presentation/src/egl.rs
++++ b/presentation/src/egl.rs
+@@ -18,6 +18,7 @@
+ 
+ #[link(name = "libEGL.so.1", kind = "dylib", modifiers = "+verbatim")]
+ extern "C" {
++    fn eglGetDisplay(display: Ptr) -> Ptr;
+     fn eglGetCurrentContext() -> Ptr;
+     fn eglGetCurrentDisplay() -> Ptr;
+     fn eglGetCurrentSurface(which: i32) -> Ptr;
+@@ -50,7 +51,7 @@
+     pub(crate) fn new(w: u32, h: u32) -> Result<Self, String> {
+         unsafe {
+             let n = ptr::null_mut();
+-            let d = eglGetPlatformDisplay(0x31dd, n, ptr::null());
++            let d = if std::env::var("AERO_PROFILE_EGL").as_deref()==Ok("default"){eglGetDisplay(n)}else{eglGetPlatformDisplay(0x31dd, n, ptr::null())};
+             if d.is_null() {
+                 return Err(err("get surfaceless display"));
+             }

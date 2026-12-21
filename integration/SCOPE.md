@@ -1,0 +1,2 @@
+# Executable scope & receipts
+The owner confirmed the original Godot project will not be supplied. This is a **new standalone game**. Build a fresh, equivalently scoped Godot comparison where feasible. Historical assets, scenes, benchmarks, migration parity, and subjective human play are NOT results of this run. Preserve the provided plan in docs/engine-plan without edits, label all proxies and unmeasured Victus requirements. Release decisions are evidence-based; missing acceptance records keep a gate open.

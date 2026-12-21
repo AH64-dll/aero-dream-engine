@@ -1,0 +1,58 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.351 - Forward+ - Using Device #1: NVIDIA - NVIDIA GeForce RTX 4050 Laptop GPU
+
+[godot_ai game_helper] registered mcp capture (debugger active=false, logger=true)
+DE load_ms=2296 build_ms=324 bake_ms=0 quality=2 surfaces=9 next=res://zones/dream/deep_end/deep_end.tscn objective=Chapter Two: the Deep End. Wake the pumps (0 / 3)
+FRAMES arrive n=3435 p50=1.6 p95=2.4 max=1773.0
+RENDER arrive tris=286977 draws=277 objs=385
+DE arrived drain_open=false beacon=(39.6, -9.7, 11.0) pos=(0.0, 0.0, 25.0) objective=Chapter Two: the Deep End. Wake the pumps (0 / 3)
+DE probe west_pipe samples=48 floor_miss=0 min_headroom=3.50 at (-32.5, 0.0, 17.7)
+DE probe west_ramp samples=58 floor_miss=0 min_headroom=3.50 at (-34.0, 0.0, -3.0)
+DE probe east_pipe samples=53 floor_miss=0 min_headroom=3.50 at (11.7, -11.0, 7.7)
+DE probe slide samples=91 floor_miss=0 min_headroom=3.40 at (22.0, -3.0, -16.0)
+DE probe lockers samples=26 floor_miss=0 min_headroom=3.60 at (0.0, 0.0, 50.5)
+DE probe basin samples=56 floor_miss=0 min_headroom=99.00 at (0.0, 0.0, 0.0)
+FRAMES pool n=700 p50=1.6 p95=2.4 max=4.1
+RENDER pool tris=302987 draws=250 objs=284
+FRAMES deep n=741 p50=1.5 p95=2.2 max=5.8
+RENDER deep tris=192499 draws=188 objs=328
+FRAMES up n=874 p50=1.2 p95=2.1 max=4.4
+RENDER up tris=190693 draws=101 objs=239
+FRAMES welledge n=757 p50=1.5 p95=2.1 max=4.8
+RENDER welledge tris=153233 draws=125 objs=155
+FRAMES duck n=760 p50=1.5 p95=2.1 max=6.5
+RENDER duck tris=241305 draws=168 objs=198
+FRAMES pipe n=721 p50=1.5 p95=2.5 max=4.4
+RENDER pipe tris=151147 draws=112 objs=142
+FRAMES pump n=792 p50=1.4 p95=2.0 max=4.6
+RENDER pump tris=170155 draws=127 objs=157
+FRAMES ramp n=752 p50=1.5 p95=2.0 max=3.7
+RENDER ramp tris=127295 draws=89 objs=119
+FRAMES gallery n=633 p50=1.8 p95=2.4 max=3.4
+RENDER gallery tris=558071 draws=401 objs=435
+FRAMES wellfloor n=710 p50=1.6 p95=2.3 max=7.2
+RENDER wellfloor tris=144199 draws=122 objs=152
+FRAMES slide n=672 p50=1.7 p95=2.5 max=3.6
+RENDER slide tris=214485 draws=218 objs=250
+FRAMES kiddie n=684 p50=1.6 p95=2.4 max=4.5
+RENDER kiddie tris=539853 draws=247 objs=277
+FRAMES lockers n=783 p50=1.5 p95=2.1 max=4.3
+RENDER lockers tris=170691 draws=141 objs=171
+FRAMES showers n=759 p50=1.5 p95=2.2 max=4.1
+RENDER showers tris=165457 draws=125 objs=155
+DE door prompt='[E] Knock'
+DE shy at z40: 36:on 42:off 48:on 54:on 60:on 66:on
+DE valve1 prompt='[E] Turn the valve'
+DE valve1 open=true prompt_after=''
+DE valve1 drain_open=false beacon=(39.6, -9.7, 11.0) pos=(-56.0, 0.0, -14.0) objective=Chapter Two: the Deep End. Wake the pumps (1 / 3)
+DE valve2 prompt='[E] Turn the valve'
+DE valve2 open=true prompt_after=''
+DE valve2 drain_open=false beacon=(0.0, 1.3, 87.6) pos=(38.0, -11.0, 11.0) objective=Chapter Two: the Deep End. Wake the pumps (2 / 3)
+DE valve3 prompt='[E] Turn the valve'
+DE valve3 open=true prompt_after=''
+DE valve3 drain_open=true beacon=(0.0, -15.7, -25.0) pos=(0.0, 0.0, 86.0) objective=Chapter Two: the drain is open. Go down
+DE all_valves drain_open=true beacon=(0.0, -15.7, -25.0) pos=(0.0, 0.0, 86.0) objective=Chapter Two: the drain is open. Go down
+DE walk ramp moved=9.8 rose=2.9
+DE walk slide moved=9.9 rose=2.7
+DE left q_deepend=true scene=DreamLab after_ms=3157
+FRAMES all n=57033 p50=1.6 p95=2.4 max=1773.0

@@ -1,0 +1,1 @@
+Explore the game using the ordinary controls shown with the viewport. Find a way through the current room, then continue until the game records a reward or you decide it is blocked. Use only actions accepted by the play interface. Explain what you saw and what still blocks you if it is incomplete.

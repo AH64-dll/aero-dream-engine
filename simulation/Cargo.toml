@@ -1,0 +1,11 @@
+[package]
+name = "aero-simulation"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+aero-contracts = { path = "../contracts" }
+
+serde = {version = "=1.0.228", features = ["derive"]}
+serde_json = "=1.0.145"
+aero-content = { path = "../content" }

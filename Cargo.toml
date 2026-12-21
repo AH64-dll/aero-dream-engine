@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["contracts", "kernel", "app", "integration/xtask","content","simulation","presentation","dev","verification"]
+default-members = ["app"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+rust-version = "1.93"
+
+[profile.release]
+overflow-checks = true
+lto = "thin"

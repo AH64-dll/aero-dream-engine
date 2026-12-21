@@ -1,0 +1,1 @@
+arm,task,attempt,model,model_version,prompt_digest,mode,allowed_tools,seed,build,content,profile,cache,camera,start_tick,final_tick,frame,evidence_digest,oracle,verdict,reason,total_ms,engine_ms,inference_ms,cook_ms,build_ms,capture_ms,cached_input,uncached_input,output_tokens,calls,image_bytes,retries,assists,maintenance_minutes,raw_trace

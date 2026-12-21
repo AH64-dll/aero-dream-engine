@@ -1,0 +1,27 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+Vulkan 1.4.351 - Forward+ - Using Device #1: NVIDIA - NVIDIA GeForce RTX 4050 Laptop GPU
+
+[godot_ai game_helper] registered mcp capture (debugger active=false, logger=true)
+BOSS load_ms=2217 build_ms=108 molecules=435000
+BOSS awake state=2 hp=30.0 verse=0 unmade=0 notes=0 stats={ "notes": 0, "slams": 0, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 0 } player_hp=5.0
+FRAMES song n=5211 p50=1.4 p95=2.1 max=19.7
+BOSS after song state=2 hp=30.0 verse=0 unmade=0 notes=2 stats={ "notes": 4, "slams": 0, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 1 } player_hp=4.0
+BOSS slam2 at=(-3.0, 0.0, 5.0) player=(-3.0, 0.000781, 5.0)
+BOSS slam on player: hp 4.0 -> 3.0
+BOSS player down state=4 hp=30.0 verse=0 unmade=0 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 2 } player_hp=0.0
+BOSS player back state=2 hp=30.0 verse=0 unmade=0 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 2 } player_hp=5.0
+BOSS unmake toy 0 ok=true
+BOSS unmake toy 1 ok=true
+BOSS unmake toy 2 ok=true
+BOSS unmake toy 3 ok=false
+BOSS unmake toy 4 ok=true
+BOSS open state=2 hp=30.0 verse=0 unmade=4 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 2 } player_hp=5.0
+FRAMES unmake n=1632 p50=2.3 p95=2.9 max=14.8
+BOSS after combo state=2 hp=30.0 verse=0 unmade=4 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 2 } player_hp=5.0
+BOSS verse two state=2 hp=20.5 verse=0 unmade=4 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 0, "opens": 0, "hits": 0, "hurt_player": 2 } player_hp=5.0
+BOSS open again state=3 hp=20.5 verse=0 unmade=5 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 2, "opens": 1, "hits": 0, "hurt_player": 2 } player_hp=5.0
+BOSS defeated state=5 hp=0.0 verse=0 unmade=5 notes=0 stats={ "notes": 4, "slams": 2, "slimes": 2, "opens": 1, "hits": 1, "hurt_player": 2 } player_hp=5.0
+FRAMES defeat n=1833 p50=3.5 p95=4.2 max=17.2
+BOSS q_lullaby=true won=true
+FRAMES run n=30184 p50=1.5 p95=3.5 max=2218.8
+REVIEW_DONE

@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --locked -p xtask --"
+
+[source.crates-io]
+replace-with = "bundled-crates"
+[source.bundled-crates]
+directory = "vendor"

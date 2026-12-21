@@ -1,0 +1,960 @@
+//! Original six-room game. Interactive play and the fixed rehearsal use the same input/authority.
+use crate::persistence::{preflight_output, read_capped, write_save_new};
+#[cfg(feature = "desktop")]
+use aero_simulation::adventure::AdventureInput;
+use aero_simulation::adventure::{parse_adventure_input, Adventure};
+use serde_json::json;
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+pub const ROUTE: &str = include_str!("../../fixtures/gameplay/adventure/scripted-normal.csv");
+fn write_new(p: &Path, b: &[u8]) -> Result<(), String> {
+    let mut f = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(p)
+        .map_err(|e| e.to_string())?;
+    f.write_all(b).map_err(|e| e.to_string())
+}
+fn save(a: &Adventure) -> Vec<u8> {
+    let d = a.checkpoint();
+    serde_json::to_vec(&json!({"schema":1,"authority":crate::AUTHORITY,"world_sha256":aero_content::k2::sha256(&d),"world":d})).unwrap()
+}
+fn restore(raw: &[u8]) -> Result<Adventure, String> {
+    let j: serde_json::Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    if j["schema"] != 1 || j["authority"] != crate::AUTHORITY {
+        return Err("incompatible adventure save".into());
+    }
+    let b: Vec<u8> = serde_json::from_value(j["world"].clone()).map_err(|e| e.to_string())?;
+    if j["world_sha256"] != aero_content::k2::sha256(&b) {
+        return Err("corrupt adventure save".into());
+    }
+    Adventure::restore(&b).map_err(str::to_string)
+}
+/// Explicit import for an original standalone schema-2 raw save, never silently used by strict restore.
+/// Not a third-party Godot project or an arbitrary legacy save converter.
+pub fn import_v2(args: &[String]) -> Result<(), String> {
+    let [source, destination] = args else {
+        return Err("usage: import-standalone-v2 OLD_RAW.json NEW_SAVE.json".into());
+    };
+    preflight_output(Path::new(destination))?;
+    let bytes = read_capped(Path::new(source), 2_000_000)?;
+    let raw = if let Ok(j) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+        if j["world"].is_array() && j["schema"] == 1 {
+            let d: Vec<u8> =
+                serde_json::from_value(j["world"].clone()).map_err(|e| e.to_string())?;
+            if j["world_sha256"] != aero_content::k2::sha256(&d) {
+                return Err("corrupt prior game envelope".into());
+            }
+            d
+        } else {
+            bytes
+        }
+    } else {
+        return Err("invalid previous save".into());
+    };
+    let a = aero_simulation::migration::import_standalone_v2(&raw).map_err(str::to_string)?;
+    write_save_new(Path::new(destination), &save(&a))?;
+    println!("Imported original standalone V2 save at tick {}; original retained. This is an explicit migration, not same-build replay evidence.",a.tick());
+    Ok(())
+}
+#[cfg(feature = "pbr")]
+pub fn scene(a: &Adventure) -> Result<aero_presentation::SceneView, String> {
+    scene_with(a, &Default::default())
+}
+#[cfg(feature = "pbr")]
+pub fn scene_with(
+    a: &Adventure,
+    profile: &aero_content::scene_profile::Profile,
+) -> Result<aero_presentation::SceneView, String> {
+    scene_options(a, profile, false)
+}
+#[cfg(feature = "pbr")]
+pub fn scene_options(
+    a: &Adventure,
+    profile: &aero_content::scene_profile::Profile,
+    reduced_motion: bool,
+) -> Result<aero_presentation::SceneView, String> {
+    use aero_presentation::*;
+    let s = a.view();
+    let mut shapes = Vec::with_capacity(32);
+    for o in a.objects().into_iter().filter(|o| o.active) {
+        let mut sh = Shape::cube(
+            &o.id,
+            o.center.map(|n| n as f32 / 1000.),
+            o.half.map(|n| n as f32 / 500.),
+            o.tint_rgb,
+            match o.kind.as_str() {
+                "memory" | "beacon" | "tuner" => Material::Glow,
+                "scenery" | "desk" => Material::Matte,
+                _ => Material::Metal,
+            },
+        );
+        if matches!(
+            o.kind.as_str(),
+            "toy" | "memory" | "beacon" | "valve" | "enemy"
+        ) {
+            sh.mesh = MeshKind::Sphere
+        }
+        shapes.push(sh)
+    }
+    let x = s.x_mm as f32 / 1000.;
+    let y = s.eye_y_mm as f32 / 1000.;
+    let z = s.z_mm as f32 / 1000.;
+    let [dx, dz] = [[0., -1.], [1., 0.], [0., 1.], [-1., 0.]][s.facing as usize];
+    let mut tag = example_tag();
+    tag.build = crate::binary_identity().into();
+    tag.session = crate::session_identity().into();
+    static ROOMS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    static ART: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let rooms = ROOMS.get_or_init(|| {
+        aero_content::k2::sha256(include_bytes!(
+            "../../fixtures/gameplay/adventure/rooms.csv"
+        ))
+    });
+    let art = ART.get_or_init(|| {
+        aero_content::k2::sha256(include_bytes!(
+            "../../fixtures/content/cooked/sceneart.json"
+        ))
+    });
+    let (rev, rules) = a.active_rules();
+    tag.generation = u64::from(rev);
+    tag.rule = aero_content::k2::sha256(&serde_json::to_vec(rules).map_err(|e| e.to_string())?);
+    tag.shader = env!("AERO_PRESENTATION").into();
+    tag.tick = s.tick;
+    tag.frame = s.tick;
+    let mut v = SceneView {
+        tag,
+        camera: PlayerCamera {
+            eye: [x, y, z],
+            target: [x + dx, y - 0.07, z + dz],
+            fov_deg: 68.,
+        },
+        sky: [0.15, 0.31, 0.43],
+        shapes,
+        prompt: Some(format!("{} | {}", s.area.to_uppercase(), s.objective)),
+    };
+    if s.seated {
+        // The visible seat proxy has depth. Mount just clear of its right face and look
+        // toward the actual authored television. Never rewrite the saved player pose.
+        let objects = a.objects();
+        let chair = objects
+            .iter()
+            .find(|o| o.id == "reading-seat")
+            .ok_or("missing seated mount")?;
+        let tv = objects
+            .iter()
+            .find(|o| o.id == "television")
+            .ok_or("missing seated focal object")?;
+        v.camera.eye = [
+            (chair.center[0] + chair.half[0] + 125) as f32 / 1000.,
+            y,
+            chair.center[2] as f32 / 1000.,
+        ];
+        v.camera.target = [
+            tv.center[0] as f32 / 1000.,
+            (tv.center[1] + 30) as f32 / 1000.,
+            tv.center[2] as f32 / 1000.,
+        ];
+    }
+    decorate_adventure(&mut v, &s.area, reduced_motion);
+    if s.area == "broken-sky" {
+        apply_chair_roughness(&mut v, profile.chair_roughness())?;
+    }
+    add_scatter_with_motion(
+        &mut v,
+        s.scatter_age_ticks,
+        s.scatter_duration_ticks,
+        s.scatter_seed,
+        reduced_motion,
+    );
+    if let Some(prompt) = s.prompt {
+        let key = if prompt == "retry" { "ENTER" } else { "F" };
+        v.prompt = Some(format!(
+            "{} | {} | {key}: {}",
+            s.area.to_uppercase(),
+            s.objective,
+            prompt
+        ));
+    }
+    let (swing, gather, reward) = a.presentation_phase();
+    adventure_feedback(
+        &mut v,
+        &s.area,
+        s.actor == "Ren",
+        swing,
+        gather,
+        reward,
+        reduced_motion,
+    );
+    for d in profile.decor(&s.area) {
+        v.shapes
+            .push(Shape::cube(d.id, d.center, d.size, d.srgb, Material::Matte));
+    }
+    let eye = v.camera.eye;
+    v.shapes
+        .retain(|o| profile.draws(&s.area, &o.id, o.center, eye));
+    v.tag.content =
+        aero_content::k2::sha256(format!("{}|{}|{}", rooms, profile.digest(), art).as_bytes());
+    Ok(v)
+}
+#[cfg(feature = "pbr")]
+pub fn install_art(renderer: &mut aero_presentation::pbr::OfflineRenderer) -> Result<(), String> {
+    install_measured(renderer).map(|_| ())
+}
+#[cfg(feature = "pbr")]
+fn install_measured(
+    renderer: &mut aero_presentation::pbr::OfflineRenderer,
+) -> Result<serde_json::Value, String> {
+    use std::time::Instant;
+    let begin = Instant::now();
+    let source = std::env::var_os("AERO_ART_PACK");
+    let raw;
+    let bytes = if let Some(path) = &source {
+        raw = read_capped(Path::new(path), 2 * 1024 * 1024)?;
+        &raw[..]
+    } else {
+        aero_content::art::bundled_art_bytes()
+    };
+    let read = begin.elapsed().as_nanos() as u64;
+    let phase = Instant::now();
+    let digest = aero_content::k2::sha256(bytes);
+    if digest != aero_content::k2::sha256(aero_content::art::bundled_art_bytes()) {
+        return Err("unmatched game art digest".into());
+    }
+    let check = phase.elapsed().as_nanos() as u64;
+    let tick = Instant::now();
+    let p = aero_content::art::decode_art(bytes)?;
+    let decode = tick.elapsed().as_nanos() as u64;
+    let tick = Instant::now();
+    let l = p.lamp;
+    let s = p.stack;
+    let poses = (0..60)
+        .map(|t| l.pose_positions(t as f32 / 60.))
+        .collect::<Result<Vec<_>, _>>()?;
+    let instance = tick.elapsed().as_nanos() as u64;
+    let tick = Instant::now();
+    renderer.install_art(aero_presentation::pbr::ImportedArt {
+        lamp_poses: poses,
+        lamp_normals: l.normals,
+        lamp_indices: l.indices,
+        lamp_albedo_linear: l.albedo_linear,
+        lamp_roughness: l.roughness,
+        lamp_metallic: l.metallic,
+        width: s.width,
+        height: s.height,
+        layers: s.layers,
+        step_m: s.step_m,
+        half_m: s.half_m,
+    })?;
+    Ok(
+        json!({"art_sha256":digest,"bytes":bytes.len(),"source":if source.is_some(){"external pinned cooked file"}else{"pack embedded, no file IO"},"storage_read_ns":source.as_ref().map(|_|read),"verify_ns":check,"decode_ns":decode,"pose_instance_ns":instance,"register_cpu_ns":tick.elapsed().as_nanos() as u64,"gpu_upload_only_ns":null,"note":"GPU upload occurs inside first submission; standalone GPU timer unavailable."}),
+    )
+}
+/// Transient, player-facing combat feedback owned by presentation, never saved or fed into simulation.
+#[cfg(feature = "pbr")]
+#[derive(Default)]
+struct ContactNotice {
+    hit_at: Option<u64>,
+}
+#[cfg(feature = "pbr")]
+impl ContactNotice {
+    fn observe(
+        &mut self,
+        view: &aero_simulation::adventure::AdventureView,
+        attack_requested: bool,
+        events: &[aero_simulation::adventure::AdventureEvent],
+    ) {
+        if view.area != "lullaby"
+            || view.hp == 0
+            || attack_requested
+            || events.iter().any(|e| {
+                matches!(
+                    e.kind.as_str(),
+                    "swing" | "guard" | "swap" | "retry" | "enter"
+                )
+            })
+        {
+            self.hit_at = None;
+        }
+        if view.area == "lullaby" && view.hp > 0 {
+            if let Some(hit) = events
+                .iter()
+                .find(|e| e.kind == "hit" && e.subject == "lullaby-heart")
+            {
+                self.hit_at = Some(hit.tick);
+            }
+        }
+    }
+
+    fn display(
+        &self,
+        pixels: &mut aero_presentation::Capture,
+        view: &aero_simulation::adventure::AdventureView,
+    ) {
+        if pixels.tag.tick == view.tick {
+            if let Some((phase, confirmed)) = self.cue(view) {
+                aero_presentation::combat_panel(pixels, phase, confirmed);
+            }
+        }
+    }
+    fn cue(
+        &self,
+        view: &aero_simulation::adventure::AdventureView,
+    ) -> Option<(aero_presentation::HeartPhase, bool)> {
+        use aero_presentation::HeartPhase;
+        if view.area != "lullaby" {
+            return None;
+        }
+        let phase = if view.boss_hp == 0 {
+            HeartPhase::Quiet
+        } else if view.open {
+            HeartPhase::Open
+        } else {
+            HeartPhase::Sealed
+        };
+        let confirmed = view.hp > 0
+            && self
+                .hit_at
+                .is_some_and(|t| (t..t + 120).contains(&view.tick));
+        Some((phase, confirmed))
+    }
+}
+
+pub fn rehearse(args: &[String]) -> Result<(), String> {
+    let mut a = Adventure::new();
+    let mut out = None;
+    let mut script = None;
+    let mut save_file = None;
+    let mut count = None;
+    let mut capture = false;
+    #[cfg(feature = "pbr")]
+    let mut reduced = false;
+    let mut author_edits: std::collections::BTreeMap<
+        u64,
+        (u32, aero_simulation::adventure::AdventureRules),
+    > = Default::default();
+    let mut i = 0;
+    let mut seen = std::collections::BTreeSet::new();
+    while i < args.len() {
+        if !seen.insert(args[i].as_str()) {
+            return Err(format!("duplicate option {}", args[i]));
+        }
+        match args[i].as_str() {
+            "--render" => capture = true,
+            #[cfg(feature = "pbr")]
+            "--reduced-motion" => reduced = true,
+            s => {
+                let p = args.get(i + 1).ok_or("missing option value")?;
+                i += 1;
+                match s {
+                    "--out" => out = Some(PathBuf::from(p)),
+                    "--edits" => {
+                        if !cfg!(feature = "developer") {
+                            return Err(
+                                "controlled edits require separate development build".into()
+                            );
+                        }
+                        let entries: Vec<serde_json::Value> =
+                            serde_json::from_slice(&read_capped(Path::new(p), 512_000)?)
+                                .map_err(|e| e.to_string())?;
+                        if entries.is_empty() || entries.len() > 100 {
+                            return Err("expected 1..100 author edits".into());
+                        }
+                        for e in entries {
+                            let tick = e["before_tick"].as_u64().ok_or("missing tick")?;
+                            let base = e["expected_revision"]
+                                .as_u64()
+                                .and_then(|r| u32::try_from(r).ok())
+                                .ok_or("bad base")?;
+                            let rules = serde_json::from_value(e["rules"].clone())
+                                .map_err(|e| e.to_string())?;
+                            if tick == 0 || author_edits.insert(tick, (base, rules)).is_some() {
+                                return Err("ambiguous author edit".into());
+                            }
+                        }
+                    }
+                    "--input" => script = Some(PathBuf::from(p)),
+                    "--load" => a = restore(&read_capped(Path::new(p), 2_000_000)?)?,
+                    "--save" => save_file = Some(PathBuf::from(p)),
+                    "--until" => count = Some(p.parse::<usize>().map_err(|e| e.to_string())?),
+                    _ => return Err(format!("unknown rehearsal option {s}")),
+                }
+            }
+        }
+        i += 1
+    }
+    if capture && out.is_none() {
+        return Err("--render requires --out new-directory".into());
+    }
+    #[cfg(not(feature = "pbr"))]
+    if capture {
+        return Err("no renderer: frame evidence unavailable".into());
+    }
+    let text = match script {
+        Some(p) => String::from_utf8(read_capped(&p, 2_000_000)?).map_err(|e| e.to_string())?,
+        None => ROUTE.to_string(),
+    };
+    let moves = parse_adventure_input(&text)?;
+    #[cfg(feature = "pbr")]
+    let mut notice = ContactNotice::default();
+    let mut areas = std::collections::BTreeSet::new();
+    let mut log = vec![];
+    let mut cp = vec![];
+    let initial = a.tick() as usize;
+    let n = count.unwrap_or(moves.len());
+    if n > moves.len() || n < initial {
+        return Err("invalid replay range".into());
+    }
+    let authored = !author_edits.is_empty();
+    if author_edits
+        .keys()
+        .any(|t| *t <= initial as u64 || *t > n as u64)
+    {
+        return Err("edit outside replay interval".into());
+    }
+    let planned_dir = out.as_deref().map(preflight_output).transpose()?;
+    if let Some(save) = &save_file {
+        // A save directly inside this newly-created evidence directory remains
+        // supported. Reject its reserved artifacts and all other aliases up front.
+        let mut nested = false;
+        if let (Some(dir), Some(parent)) = (&planned_dir, save.parent()) {
+            if preflight_output(parent).as_ref() == Ok(dir) {
+                nested = true;
+                let leaf = save
+                    .file_name()
+                    .and_then(|x| x.to_str())
+                    .ok_or("save needs a file name")?;
+                if matches!(
+                    leaf,
+                    "events.json" | "result.json" | "presentation-phases.json"
+                ) || leaf.ends_with(".ppm")
+                {
+                    return Err("save path clashes with a reserved evidence artifact".into());
+                }
+            }
+        }
+        if !nested {
+            let path = preflight_output(save)?;
+            if planned_dir.as_ref() == Some(&path) {
+                return Err("save and output directory must be distinct paths".into());
+            }
+        }
+    }
+    #[cfg(feature = "pbr")]
+    let mut gfx_phases = vec![];
+    #[cfg(feature = "pbr")]
+    let mut gpu = if capture {
+        {
+            let mut g = aero_presentation::pbr::OfflineRenderer::new(640, 360)?;
+            gfx_phases.push(install_measured(&mut g)?);
+            Some(g)
+        }
+    } else {
+        None
+    };
+    if let Some(dir) = &out {
+        fs::create_dir(dir).map_err(|e| format!("new output directory: {e}"))?;
+    }
+    #[cfg(feature = "pbr")]
+    let mut capture_one = |a: &Adventure,
+                           notice: &ContactNotice,
+                           area_first: bool|
+     -> Result<(), String> {
+        if let (Some(g), Some(dir)) = (&mut gpu, &out) {
+            let v = a.view();
+            let t = std::time::Instant::now();
+            let view = scene_options(a, &Default::default(), reduced)?;
+            let build = t.elapsed().as_nanos() as u64;
+            let t = std::time::Instant::now();
+            let mut cap = g.render_area(&view, &v.area, reduced)?;
+            cap.require(&view.tag)?;
+            notice.display(&mut cap, &v);
+            let frame_us = t.elapsed().as_micros() as u64;
+            let mark = g.last_timing();
+            gfx_phases.push(json!({"area":v.area,"tick":v.tick,"area_first":area_first,"camera":view.tag.camera,"frame":view.tag.frame,"scene_build_ns":build,"offscreen_frame_complete_us":frame_us,"cpu_submit_us":mark.submit_micros,"readback_us":mark.readback_micros,"fence_us":mark.fence_micros,"hud_pack_us":mark.hud_pack_micros,"device_display":false}));
+            let stem = format!("{:04}-{}", v.tick, v.area);
+            write_new(&dir.join(format!("{stem}.ppm")), &cap.ppm())?;
+        }
+        Ok(())
+    };
+    #[cfg(feature = "pbr")]
+    if capture && initial == n {
+        let v = a.view();
+        areas.insert(v.area.clone());
+        cp.push(json!({"tick":v.tick,"area":v.area,"authority_hash":aero_content::k2::sha256(&a.checkpoint())}));
+        capture_one(&a, &notice, true)?;
+    }
+    for m in &moves[initial..n] {
+        if let Some((base, rules)) = author_edits.remove(&(a.tick() + 1)) {
+            a.commit_rules(base, rules).map_err(str::to_string)?;
+        }
+
+        let events = a.step(*m).map_err(str::to_string)?;
+        let v = a.view();
+        #[cfg(feature = "pbr")]
+        notice.observe(&v, m.attack, &events);
+        let first = areas.insert(v.area.clone());
+        let show = first
+            || events
+                .iter()
+                .any(|e| matches!(e.kind.as_str(), "hit" | "win" | "reward"))
+            || v.tick == n as u64;
+        for e in events {
+            log.push(e)
+        }
+        if show {
+            let sha = aero_content::k2::sha256(&a.checkpoint());
+            cp.push(json!({"tick":v.tick,"area":v.area,"authority_hash":sha}));
+            #[cfg(feature = "pbr")]
+            capture_one(&a, &notice, first)?;
+        }
+    }
+    let result = json!({"areas":areas,"final":a.view(),"events":log.len(),"saved_states":cp,"rendered":capture,"source":if authored{"controlled author-edited replay, NOT ordinary discovery"}else{"authored ordinary input trace; not independent discovery"}});
+    if let Some(dir) = out {
+        #[cfg(feature = "pbr")]
+        if capture {
+            write_new(
+                &dir.join("presentation-phases.json"),
+                &serde_json::to_vec_pretty(&gfx_phases).unwrap(),
+            )?;
+        }
+        write_new(
+            &dir.join("events.json"),
+            &serde_json::to_vec_pretty(&log).unwrap(),
+        )?;
+        write_new(
+            &dir.join("result.json"),
+            &serde_json::to_vec_pretty(&result).unwrap(),
+        )?
+    }
+    if let Some(path) = save_file {
+        write_save_new(&path, &save(&a))?
+    }
+    println!("{result}");
+    Ok(())
+}
+#[cfg(feature = "desktop")]
+pub fn play(args: &[String]) -> Result<(), String> {
+    use aero_presentation::{
+        pbr::OfflineRenderer,
+        sound::{LiveMix, Timbre},
+        window::Playback,
+        window::Window,
+    };
+    use std::time::{Duration, Instant};
+    let mut a = Adventure::new();
+    let mut destination = None;
+    let mut settings = crate::settings::Settings::default();
+    let mut slot_path = None;
+    let mut recover = None;
+    let mut recorded = None;
+    let mut prescribed = None;
+    let mut limit = None;
+    let mut reduced = false;
+    let mut i = 0usize;
+    let (mut width, mut height) = (800, 450);
+    let mut present = "auto";
+    let mut vsync = false;
+    let mut uncapped = false;
+    let mut trace_path = None;
+    let mut seen = std::collections::BTreeSet::new();
+    while i < args.len() {
+        let key = args[i].as_str();
+        i += 1;
+        if !seen.insert(key) {
+            return Err(format!("duplicate option {key}"));
+        }
+        if key == "--reduced-motion" {
+            reduced = true;
+            continue;
+        }
+        if key == "--vsync" {
+            vsync = true;
+            continue;
+        }
+        if key == "--uncapped" {
+            uncapped = true;
+            continue;
+        }
+        let val = args.get(i).ok_or("missing option value")?;
+        i += 1;
+        match key {
+            "--size" => {
+                let (w, h) = val.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+                width = w.parse().map_err(|_| "invalid width")?;
+                height = h.parse().map_err(|_| "invalid height")?;
+                if !(320..=4096).contains(&width) || !(180..=2160).contains(&height) {
+                    return Err("unsupported dimensions".into());
+                }
+            }
+            "--present" if matches!(val.as_str(), "auto" | "direct" | "copy") => {
+                present = val.as_str()
+            }
+            "--trace" => trace_path = Some(PathBuf::from(val)),
+            "--settings" => settings = crate::settings::Settings::load(Path::new(val))?,
+            "--slot" => slot_path = Some(PathBuf::from(val)),
+            "--recover" => recover = Some(val.parse::<u64>().map_err(|_| "invalid generation")?),
+            "--save" => destination = Some(PathBuf::from(val)),
+            "--load" => a = restore(&read_capped(Path::new(val), 2_000_000)?)?,
+            "--record" => recorded = Some(PathBuf::from(val)),
+            "--replay" => {
+                prescribed = Some(parse_adventure_input(
+                    &String::from_utf8(read_capped(Path::new(val), 2_000_000)?)
+                        .map_err(|e| e.to_string())?,
+                )?)
+            }
+            "--stop" => limit = Some(val.parse::<u64>().map_err(|e| e.to_string())?),
+            _ => return Err(format!("unknown option {key}")),
+        }
+    }
+    if slot_path.is_some()
+        && (seen.contains("--load")
+            || destination.is_some()
+            || prescribed.is_some()
+            || recorded.is_some()
+            || trace_path.is_some())
+    {
+        return Err(
+            "slots require a separate live session without replay, trace, record, save or load"
+                .into(),
+        );
+    }
+    if recover.is_some() && slot_path.is_none() {
+        return Err("--recover requires --slot".into());
+    }
+    let mut slot = if let Some(dir) = slot_path {
+        let (slot, world) = crate::slots::Slot::open(&dir, recover)?;
+        a = world;
+        Some(slot)
+    } else {
+        None
+    };
+    let initial = a.tick();
+    if recorded.is_some() && initial != 0 {
+        return Err("record from a fresh spawn (restored prefixes are not known)".into());
+    }
+    if limit.is_none() {
+        limit = prescribed.as_ref().map(|v| v.len() as u64);
+    }
+    if limit.is_some_and(|l| {
+        l <= initial || l > 100000 || prescribed.as_ref().is_some_and(|v| l > v.len() as u64)
+    }) {
+        return Err("invalid stop tick".into());
+    }
+    crate::persistence::preflight_distinct(
+        [
+            destination.as_deref(),
+            recorded.as_deref(),
+            trace_path.as_deref(),
+        ]
+        .into_iter()
+        .flatten(),
+    )?;
+    reduced |= settings.reduced_motion;
+    let direct = if present == "copy" {
+        None
+    } else {
+        match OfflineRenderer::desktop(width, height, vsync) {
+            Ok(g) => Some(g),
+            Err(e) if present == "auto" && !vsync => {
+                eprintln!("Direct presentation unavailable ({e}), using copy");
+                None
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let (mut g, mut copy) = if let Some(g) = direct {
+        (g, None)
+    } else {
+        if vsync {
+            return Err("vsync requires direct presentation".into());
+        }
+        let window = Window::new(width, height)?;
+        (OfflineRenderer::new(width, height)?, Some(window))
+    };
+    let w = match copy.as_mut() {
+        Some(w) => w,
+        None => g.window()?,
+    };
+    w.configure(&settings.bindings, settings.dead_zone)?;
+    w.set_title("Aero Engine")?;
+    let driver = w.driver.clone();
+    let mode = if copy.is_some() { "copy" } else { "direct" };
+    eprintln!(
+        "presentation={mode} {width}x{height} {driver} renderer={}",
+        g.driver
+    );
+    g.hud_style = aero_presentation::HudStyle {
+        scale: settings.text_scale,
+        contrast: settings.high_contrast,
+    };
+    install_art(&mut g)?;
+    let mut log = if let Some(p) = recorded {
+        let mut f = std::io::BufWriter::new(
+            fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(p)
+                .map_err(|e| e.to_string())?,
+        );
+        writeln!(f, "tick,side,forward,turn,action").map_err(|e| e.to_string())?;
+        Some(f)
+    } else {
+        None
+    };
+    let mut mix = LiveMix::new();
+    let mut sink = match Playback::new() {
+        Ok(device) => Some(device),
+        Err(e) => {
+            eprintln!("Audio output unavailable; playing without sound: {e}");
+            None
+        }
+    };
+    let mut trace=trace_path.map(|p| -> Result<_,String>{
+        let file=fs::OpenOptions::new().write(true).create_new(true).open(p).map_err(|e|e.to_string())?;
+        let mut f=std::io::BufWriter::new(file);
+        writeln!(f,"elapsed_us,tick,area,steps,poll_us,simulation_audio_us,scene_us,submit_us,readback_us,hud_us,present_path_us,work_us,swap_return_interval_us,discarded_ns").map_err(|e|e.to_string())?;
+        Ok(f)
+    }).transpose()?;
+    let profile = Default::default();
+    let mut clock = aero_kernel::clock::StepClock::default();
+    let mut caption = None;
+    let mut paused = false;
+    let t0 = Instant::now();
+    let mut last = t0;
+    let mut previous = None;
+
+    let mut notice = ContactNotice::default();
+    let mut pending = AdventureInput::default();
+    loop {
+        let frame = Instant::now();
+        let dt = frame.duration_since(last);
+        last = frame;
+        let k = match copy.as_mut() {
+            Some(w) => w,
+            None => g.window()?,
+        }
+        .poll();
+        let polled = Instant::now();
+        if k.quit {
+            break;
+        }
+        if k.pause && prescribed.is_none() {
+            paused = !paused;
+            let host = match copy.as_mut() {
+                Some(w) => w,
+                None => g.window()?,
+            };
+            host.set_title(if paused {
+                "Aero Engine | PAUSED"
+            } else {
+                "Aero Engine"
+            })?;
+        }
+        if paused || (k.unfocused && prescribed.is_none()) {
+            pending = AdventureInput::default();
+            std::thread::sleep(Duration::from_millis(8));
+            last = Instant::now();
+            continue;
+        }
+        if k.focus_reset {
+            pending = AdventureInput::default();
+        }
+        if k.unfocused {
+            pending = AdventureInput {
+                unfocused: true,
+                ..Default::default()
+            };
+        } else {
+            pending.side = k.side;
+            pending.forward = k.forward;
+            pending.turn = if k.turn != 0 { k.turn } else { pending.turn };
+            pending.attack |= k.attack;
+            pending.interact |= k.interact;
+            pending.interrupt |= k.interrupt;
+            pending.dash |= k.dash;
+            pending.jump |= k.jump;
+            pending.dive = k.dive;
+            pending.glide = k.jump;
+            pending.slide = k.slide;
+            pending.tune |= k.tune;
+            pending.swap |= k.swap;
+            pending.retry |= k.retry;
+            pending.unfocused = false;
+        }
+        let steps = clock.advance(dt);
+        if steps == 0 && !uncapped && previous.is_some() {
+            std::thread::sleep(clock.remaining().min(Duration::from_millis(2)));
+            continue;
+        }
+        let start_tick = a.tick();
+        let stop = start_tick
+            .saturating_add(steps)
+            .min(limit.unwrap_or(u64::MAX));
+        while a.tick() < stop {
+            let cmd = prescribed
+                .as_ref()
+                .map_or(pending, |v| v[a.tick() as usize]);
+            let e = a.step(cmd).map_err(str::to_string)?;
+            if let Some(f) = &mut log {
+                let flags = [
+                    ("interact", cmd.interact),
+                    ("attack", cmd.attack),
+                    ("jump", cmd.jump),
+                    ("dash", cmd.dash),
+                    ("dive", cmd.dive),
+                    ("glide", cmd.glide),
+                    ("slide", cmd.slide),
+                    ("tune", cmd.tune),
+                    ("swap", cmd.swap),
+                    ("retry", cmd.retry),
+                    ("interrupt", cmd.interrupt),
+                    ("unfocused", cmd.unfocused),
+                ];
+                let joined = flags
+                    .iter()
+                    .filter_map(|(k, v)| v.then_some(*k))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                writeln!(
+                    f,
+                    "{},{},{},{},{}",
+                    a.tick(),
+                    cmd.side,
+                    cmd.forward,
+                    cmd.turn,
+                    if joined.is_empty() { "-" } else { &joined }
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            let v = a.view();
+            notice.observe(&v, cmd.attack, &e);
+            for ev in e
+                .iter()
+                .filter(|ev| !matches!(ev.kind.as_str(), "blocked" | "miss"))
+            {
+                let timbre = if ev.kind.contains("hit") {
+                    Timbre::Impact
+                } else if ev.kind.contains("open") || ev.kind.contains("memory") {
+                    Timbre::Chime
+                } else {
+                    Timbre::Hum
+                };
+                if settings.captions {
+                    caption = Some((ev.tick + 90, format!("{} {}", ev.kind, ev.subject)));
+                }
+                mix.emit(
+                    &format!("{}-{}", ev.tick, ev.ordinal),
+                    ev.tick,
+                    timbre,
+                    0.12,
+                    6,
+                )?;
+            }
+            let mut block = mix.block(v.tick, 1)?.volume(settings.effects);
+            if v.area == "deep-end" {
+                block.add(
+                    &aero_presentation::sound::water_loop(v.tick, 1, v.submerged)?
+                        .volume(settings.ambience),
+                )?;
+            }
+            if v.tv_hum_millidb.is_some() {
+                let hum = aero_presentation::sound::tv_loop(v.tick, 1, v.tv_hum_millidb)?;
+                block.add(&hum.volume(settings.ambience))?;
+            }
+            if let Some(dev) = &sink {
+                if let Err(e) = dev.queue(&block) {
+                    eprintln!("Sound disabled: {e}");
+                    sink = None
+                }
+            }
+            pending = AdventureInput {
+                side: pending.side,
+                forward: pending.forward,
+                unfocused: pending.unfocused,
+                dive: pending.dive,
+                slide: pending.slide,
+                glide: pending.glide,
+                ..Default::default()
+            };
+        }
+        let simulated = Instant::now();
+        let s = a.view();
+        let mut view = scene_options(&a, &profile, reduced)?;
+        if let Some(prompt) = view.prompt.as_mut() {
+            for (name, original) in [("interact", "F"), ("retry", "ENTER")] {
+                if let Some(code) = settings.bindings.get(name) {
+                    *prompt = prompt.replace(
+                        &format!("| {original}: "),
+                        &format!("| {}: ", Window::key_name(*code)),
+                    );
+                }
+            }
+            if let Some((_, text)) = caption.as_ref().filter(|(until, _)| *until > s.tick) {
+                *prompt = format!("{text} | {prompt}");
+            }
+        }
+        let built = Instant::now();
+        if let Some(w) = copy.as_mut() {
+            let mut cap = g.render_area(&view, &s.area, reduced)?;
+            cap.require(&view.tag)?;
+            notice.display(&mut cap, &s);
+            w.show(&cap)?;
+        } else {
+            g.present_area(&view, &s.area, reduced, notice.cue(&s))?;
+        }
+        let now = Instant::now();
+        if let Some(f) = &mut trace {
+            let m = g.last_timing();
+            writeln!(
+                f,
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                (now - t0).as_micros(),
+                s.tick,
+                s.area,
+                s.tick - start_tick,
+                (polled - frame).as_micros(),
+                (simulated - polled).as_micros(),
+                (built - simulated).as_micros(),
+                m.submit_micros,
+                m.readback_micros,
+                m.hud_pack_micros,
+                (now - built).as_micros(),
+                (now - frame).as_micros(),
+                previous.map_or(0, |prev: Instant| (now - prev).as_micros()),
+                clock.discarded_ns
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        previous = Some(now);
+        if limit == Some(s.tick) {
+            break;
+        }
+        if uncapped && copy.is_some() {
+            std::thread::yield_now();
+        }
+    }
+    if let Some(f) = &mut trace {
+        f.flush().map_err(|e| e.to_string())?;
+    }
+    if let Some(slot) = &mut slot {
+        let generation = slot.publish(&a)?;
+        println!("Saved progress generation {generation}");
+    }
+    if let Some(file) = destination {
+        write_save_new(&file, &save(&a))?;
+    }
+    if let Some(mut f) = log {
+        f.flush().map_err(|e| e.to_string())?;
+    }
+    println!(
+        "Exited at tick {} · area {} · stamps {}",
+        a.tick(),
+        a.view().area,
+        a.view().stamps
+    );
+    Ok(())
+}

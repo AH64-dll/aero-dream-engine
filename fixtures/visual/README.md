@@ -1,0 +1,2 @@
+# Tide Archive: authored fixtures / version 1
+Original software geometry, palettes, bitmap UI, checker, acoustic waveform and choreography created for this standalone test game. No original commercial game files, artwork, AI-generated bitmap or external audio are included. Same project distribution terms as source. Metres, Y up, -Z forward. Cuboid Shape.size expresses full extent; authored B bounds are half extents. Texture is an 8×8 nearest-filtered tile. Generated PPM and WAV are reproducible runtime evidence, not input assets.

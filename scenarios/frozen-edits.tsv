@@ -1,0 +1,21 @@
+id	owner	checkpoint	field/change	expected observation	negative control
+DE1	D	de.valve_boundary	Move prompt radius R to R+0.50 m; mark R+0.25 m and R+0.75 m	At inner mark prompt changes and action accepted, outer stays rejected	No action without normal interaction
+DE2	D	de.three_valves	Change route order A,B,C to C,A,C,B	Only 3 unique valves; drain opens exactly once after B	Repeated C never counts twice
+DE3	B	de.before_drain	Stage unknown drain target aero:missing:drain	Rejection names reference and source; composite revision unchanged; old exit works	Staged group includes valid valve edit which must not leak
+DE4	A	de.before_exit	Increase fade duration by 12 simulation ticks	Marker interval increases 12 ticks, one saved quest and restores Dream Lab controls	Repeated exit input cannot double-save
+DL1	C	dl.burst_inflight	Add 12 ticks to scatter duration during existing burst	Old burst age/expiry unchanged; next lasts 12 more ticks	No reset of pinned effect
+DL2	D	dl.desk_occupied	Reduce remake delay by 6 ticks without going negative	Collider stays off throughout occupation and remakes once at first eligible clear	Do not accept visual-only reappearance
+DL3	D	dl.midgather	Increase gather->flip delay by 5 ticks	One flip on expected tick, correct floor, actor reaches post-flip marker	No second flip or forced teleport
+DL4	A	dl.mideffect	Seed A to A+1; checkpoint after 8 ticks of new effect	Same-build restored per-tick authoritative hashes and matched effect phase	Wrong seed/content must not count as exact replay
+NB1	D	nb.before_memory	Move first trigger 1 m on +X; cross twice	No credit at old-only position; one at moved trigger; six distinct after reload	Duplicate crossing not a unique memory
+NB2	C	nb.before_seat	Move seated camera +0.20 m along local Y	Matched seated offset and no control until stand, followed by restored normal camera/input	Wrong-camera capture is invalid
+NB3	C	nb.after_six	Lower loop gain 6 dB	Mixer window changes by -6 +/- 1 dB without state reset; TV, objective, sofa transitions observed	Muted/null sink is unassessed, not pass
+NB4	B	nb.street	Reduce target visibility cutoff to exclude one fixed marked object	Matched camera, visible IDs, draw/image deltas; interaction snapshot unchanged	Frustum/exposure/LOD drift invalidates comparison
+LU1	D	lu.pre_slam	Delay slam by 4 ticks, pin same attack candidate	Warning precedes sole eligible damaging contact, no early HP change	No contact -> no damage
+LU2	D	lu.before_toys	Use [0,1,2,2,4], then complete index 3	Only 0b10111 leaves closed; all five simultaneously permits one open	Reformation removes bit and duplicate hit cannot fill missing toy
+LU3	D	lu.open_combo	Shorten vulnerability to 6 ticks before original close, pinned in flight	Old close unchanged; next accepts close-1, rejects close	Half-open boundary, duplicate hit ID has no second effect
+LU4	A	lu.defeat	Increase retry by 9 ticks	Actual defeat then restore, one legitimate victory, one persisted progression	Forced HP=0 and forced flag rejected
+BS1	C	bs.fixed_fog	Raise density by 0.015 in overlap corridor with exposure locked	Correct camera/tick/revision, localized change in designated distant ROI	Near protected patch stable; stale screenshot invalid
+BS2	C	bs.chair_path	Change chair roughness 0.25 to 0.65 at fixed light	Material highlight changes across matched camera motion; observer checks ghosting/pop	No mismatched exposure or different camera trajectory
+BS3	B	bs.occluder	Add one chair behind pillar, move through reveal route	Stable prior IDs/count; new chair hidden then visible; compare matching frames	Out-of-view object appearing early invalidates
+BS4	E	bs.before_shader	Stage parse-invalid known shader resource alone	Diagnostic identifies resource; old scene remains visible at old revision	No false success label on unchanged image

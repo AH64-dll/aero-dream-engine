@@ -1,0 +1,55 @@
+[package]
+name = "aero-app"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.93"
+default-run = "aero-app"
+
+[features]
+default = ["shipping"]
+shipping = []
+developer = ["dep:aero-dev"]
+headless = []
+profiling=["pbr","aero-presentation/profiling"]
+pbr = ["dep:aero-presentation","aero-presentation/pbr"]
+desktop = ["pbr","aero-presentation/desktop"]
+
+[dependencies]
+serde = {version="1",features=["derive"]}
+aero-contracts = {path="../contracts"}
+aero-kernel = {path="../kernel"}
+aero-simulation = {path="../simulation"}
+aero-content = {path="../content"}
+aero-presentation = {path="../presentation",optional=true}
+aero-dev = {path="../dev",optional=true}
+serde_json = "=1.0.145"
+sha2 = "=0.10.9"
+
+[build-dependencies]
+sha2 = "=0.10.9"
+
+[[bin]]
+name = "aero-author"
+path = "src/bin/aero-author.rs"
+required-features = ["developer"]
+
+[[example]]
+name="bs4-check"
+path="../review/bs4.rs"
+required-features=["pbr"]
+
+[[example]]
+name="held-visual"
+path="../fixtures/visual/held.rs"
+required-features=["pbr"]
+
+[[bin]]
+name="aero-lab"
+path="src/bin/aero-lab.rs"
+required-features=["developer"]
+
+[[example]]
+name="device-route"
+path="../verification/victus/profile_driver.rs"
+required-features=["profiling"]

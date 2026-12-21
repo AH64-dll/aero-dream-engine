@@ -1,0 +1,15 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.93"
+
+[dependencies]
+aero-contracts = {path = "../../contracts"}
+aero-kernel = {path = "../../kernel"}
+aero-content = {path="../../content"}
+aero-presentation = {path="../../presentation"}
+aero-simulation = {path="../../simulation"}
+aero-dev = {path="../../dev"}
+aero-verification = {path="../../verification"}

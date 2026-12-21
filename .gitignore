@@ -1,0 +1,10 @@
+/target/
+/reports/
+/.cache/
+
+**/target/
+**/__pycache__/
+**/Cargo.lock
+!/Cargo.lock
+**/.godot/
+**/.import/
