@@ -29,7 +29,7 @@ def sha256(p: Path) -> str:
 
 
 commit = subprocess.check_output(
-    ["git", "rev-parse", "HEAD"], cwd=source, text=True
+    ["git", "-c", f"safe.directory={source}", "rev-parse", "HEAD"], cwd=source, text=True
 ).strip()
 rustc = subprocess.check_output(["rustc", "--version"], cwd=source, text=True).strip()
 

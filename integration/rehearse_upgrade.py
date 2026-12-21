@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="aero-rehearse-") as tmp:
     t = Path(tmp)
     # 1. Clean offline unpack of v0.1.0
     with tarfile.open(tar_v1, "r:gz") as tf:
-        tf.extractall(t)
+        tf.extractall(t, filter="data")
     v1_dir = t / "aero-dream-v0.1.0-linux-x86_64"
     audit_raw = subprocess.check_output(
         [sys.executable, "verify_release.py", "--pristine"], cwd=v1_dir, text=True
