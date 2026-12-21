@@ -80,6 +80,18 @@ pub struct AdventureView {
     pub stamps: u8,
     pub objective: String,
 }
+/// Presentation facts derived from the same pinned clocks and range queries
+/// used for ordinary input. Observing them cannot change a checkpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LullabyCue {
+    pub tune_target: Option<String>,
+    pub slam_warning: bool,
+    pub in_slam_zone: bool,
+    pub strike_aligned: bool,
+    pub open_ticks: Option<u64>,
+    pub regather_ticks: Option<u64>,
+}
+
 #[derive(Clone, Debug)]
 struct Site {
     area: u8,
@@ -161,6 +173,48 @@ impl AdventureRules {
     pub fn authored() -> Self {
         serde_json::from_str(include_str!("../../rules/adventure.v1.json"))
             .expect("compiled authoring data")
+    }
+    /// Editor preflight. Physical bounds apply to the full footprint, and a
+    /// moved target cannot hide inside another object in the same area.
+    pub fn check_placement_conflicts(&self) -> Result<(), String> {
+        let center = |o: &AdventureObject| {
+            self.placements.get(&o.id).copied().unwrap_or([
+                o.center[0].saturating_add(if o.id == "amber-memory" {
+                    self.first_memory_x_offset_mm
+                } else {
+                    0
+                }),
+                o.center[2],
+            ])
+        };
+        for (id, [x, z]) in &self.placements {
+            let obj = sites()
+                .iter()
+                .find(|s| s.o.id == *id)
+                .ok_or_else(|| format!("unknown object {id}"))?;
+            if !matches!(obj.o.kind.as_str(), "valve" | "memory" | "toy" | "beacon") {
+                return Err(format!("{id}: fixed object"));
+            }
+            let half = obj.o.half;
+            if !(-3800 + half[0]..=3800 - half[0]).contains(x) {
+                return Err(format!("{id}: x_mm outside room"));
+            }
+            if !(-6000 + half[2]..=500 - half[2]).contains(z) {
+                return Err(format!("{id}: z_mm outside room"));
+            }
+            for other in sites()
+                .iter()
+                .filter(|s| s.area == obj.area && s.o.id != *id)
+            {
+                let [ox, oz] = center(&other.o);
+                if x.abs_diff(ox) < (half[0] + other.o.half[0]) as u32
+                    && z.abs_diff(oz) < (half[2] + other.o.half[2]) as u32
+                {
+                    return Err(format!("{id}: footprint overlaps {}", other.o.id));
+                }
+            }
+        }
+        Ok(())
     }
     fn valid(&self) -> bool {
         self.placements.len() <= 16
@@ -269,6 +323,7 @@ impl Adventure {
         "leave-water",
         "lookout",
         "memory",
+        "miss",
         "open",
         "out-of-range",
         "regather",
@@ -652,6 +707,39 @@ impl Adventure {
             .min_by_key(|(d, o)| (*d, &o.id))
             .map(|(_, o)| o)
     }
+    fn toy_in_aim(&self) -> Option<&'static AdventureObject> {
+        self.nearest(true, 1400, |k| k == "toy")
+    }
+    fn heart_in_aim(&self) -> bool {
+        self.nearest(true, 1100, |k| k == "enemy").is_some()
+    }
+    fn slam_range(&self) -> bool {
+        self.nearest(false, 1350, |k| k == "enemy").is_some()
+    }
+    pub fn lullaby_cue(&self) -> Option<LullabyCue> {
+        if self.area != 3 || self.boss == 0 || self.dead {
+            return None;
+        }
+        let age = self.tick - self.last_slam;
+        let mut tune_target = None;
+        if self.tuner && !self.ren && self.open_until.is_none() {
+            if let Some(o) = self.toy_in_aim() {
+                let bit = 1 << TOYS.iter().position(|id| *id == o.id).unwrap();
+                if self.mask & bit == 0 {
+                    tune_target = Some(o.id.clone());
+                }
+            }
+        }
+        Some(LullabyCue {
+            tune_target,
+            slam_warning: self.open_until.is_none()
+                && (u64::from(self.slam_clock[0])..u64::from(self.slam_clock[1])).contains(&age),
+            in_slam_zone: self.slam_range(),
+            strike_aligned: self.heart_in_aim(),
+            open_ticks: self.open_until.map(|t| t.saturating_sub(self.tick)),
+            regather_ticks: self.gather_until.map(|t| t.saturating_sub(self.tick)),
+        })
+    }
     fn damage(&mut self, amount: u8, e: &mut Vec<AdventureEvent>) {
         let prior = self.boss;
         self.boss = self.boss.saturating_sub(amount);
@@ -853,7 +941,7 @@ impl Adventure {
             && self.boss > 0
             && self.open_until.is_none()
         {
-            if let Some(o) = self.nearest(true, 1400, |k| k == "toy") {
+            if let Some(o) = self.toy_in_aim() {
                 let b = 1 << TOYS.iter().position(|s| *s == o.id).unwrap();
                 if self.mask & b == 0 {
                     self.mask |= b;
@@ -888,7 +976,7 @@ impl Adventure {
             if self.boss > 0
                 && (u64::from(self.swing_clock[0])..u64::from(self.swing_clock[1])).contains(&a)
                 && !self.action_landed
-                && self.nearest(true, 1100, |k| k == "enemy").is_some()
+                && self.heart_in_aim()
             {
                 self.action_landed = true;
                 if self.open_until.is_some() {
@@ -896,6 +984,11 @@ impl Adventure {
                 } else {
                     self.emit(&mut e, "guard", "lullaby-heart", 0)
                 }
+            }
+            // The hit window excludes its upper edge. Report a miss only
+            // after the last eligible contact check, never on an interrupted swing.
+            if self.boss > 0 && !self.action_landed && a + 1 == u64::from(self.swing_clock[1]) {
+                self.emit(&mut e, "miss", "lullaby-heart", 0);
             }
             if a >= u64::from(self.swing_clock[2]) {
                 self.cancel_swing();
@@ -913,7 +1006,7 @@ impl Adventure {
             }
             if age >= u64::from(self.slam_clock[1]) {
                 self.reset_slam();
-                if self.nearest(false, 1350, |k| k == "enemy").is_some() && self.y < 450 {
+                if self.slam_range() && self.y < 450 {
                     self.hp = self.hp.saturating_sub(1);
                     self.emit(&mut e, "hurt", "slam", self.hp.into());
                     if self.hp == 0 {

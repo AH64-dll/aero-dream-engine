@@ -80,3 +80,56 @@ pub fn bevel() -> t::CpuMesh {
     }
     done(p, n, uv, ix)
 }
+
+/// Turn a bottom-to-top (height, radius) profile around its vertical axis.
+/// Rings share normals along the silhouette. Duplicate the seam for UVs.
+pub fn turned(profile: &[(f32, f32)]) -> t::CpuMesh {
+    let (mut p, mut n, mut uv, mut ix) = (vec![], vec![], vec![], vec![]);
+    let end = profile.len() - 1;
+    for (i, &(height, radius)) in profile.iter().enumerate() {
+        let prev = profile[i.saturating_sub(1)];
+        let next = profile[(i + 1).min(end)];
+        let (dy, dr) = (next.0 - prev.0, next.1 - prev.1);
+        for j in 0..=32 {
+            let u = j as f32 / 32.;
+            let (sn, cs) = (u * std::f32::consts::TAU).sin_cos();
+            p.push(t::vec3(radius * cs, height, radius * sn));
+            n.push(t::vec3(dy * cs, -dr, dy * sn).normalize());
+            uv.push(t::vec2(u, (height + 1.) * 0.5));
+            if i < end && j < 32 {
+                let k = (i * 33 + j) as u32;
+                if radius > 0. {
+                    ix.extend([k, k + 33, k + 1]);
+                }
+                if profile[i + 1].1 > 0. {
+                    ix.extend([k + 1, k + 33, k + 34]);
+                }
+            }
+        }
+    }
+    done(p, n, uv, ix)
+}
+
+pub fn crescent() -> t::CpuMesh {
+    let (mut p, mut n, mut uv, mut ix) = (vec![], vec![], vec![], vec![]);
+    for i in 0..=32 {
+        let u = i as f32 / 32.;
+        let a = (0.30 + 1.40 * u) * std::f32::consts::PI;
+        let (sa, ca) = a.sin_cos();
+        let radius = 0.018 + 0.30 * (u * std::f32::consts::PI).sin();
+        let slope = 0.30 / 1.40 * (u * std::f32::consts::PI).cos();
+        for j in 0..=12 {
+            let v = j as f32 / 12.;
+            let (sb, cb) = (v * std::f32::consts::TAU).sin_cos();
+            let r = 0.68 + radius * cb;
+            p.push(t::vec3(ca * r + 0.10, sa * r, radius * sb));
+            n.push(t::vec3(ca * cb + sa * slope / r, sa * cb - ca * slope / r, sb).normalize());
+            uv.push(t::vec2(u, v));
+            if i < 32 && j < 12 {
+                let k = i * 13 + j;
+                ix.extend([k, k + 13, k + 1, k + 1, k + 13, k + 14]);
+            }
+        }
+    }
+    done(p, n, uv, ix)
+}

@@ -64,3 +64,37 @@ Run the interactive smoke test under a private display with `xvfb-run -a bash in
 The player reads back staged bytes after syncing, before publishing a generation. If an interactive exit cannot save, the session pauses. Free space or restore access and press F / Y to retry. Resume with P / Start. To discard unsaved changes after a failed exit, hold the slide key and press the quit key. The defaults are Left Ctrl and Esc. A repeated window close attempts to save again.
 
 Standard tests interrupt separate writer processes at eight stages, check rejected readbacks and verify recovery after defeat. To exercise real filesystem exhaustion in the Debian development checkout, run `unshare --mount --propagation private bash integration/full_disk.sh --desktop` as root from the source tree after a release build. It uses a temporary 64 KiB memory filesystem and runs the player and tests as uid 1000 via ../run. When running graphics tests with `--include-ignored`, pass `--skip no_space_preserves_previous_generation` because that test runs separately on the isolated filesystem.
+
+## Aero Dream Studio
+
+Build from the development checkout with Rust 1.93.0. The editor uses Python 3 with Tk, the same offline SDL and EGL runtime as the desktop game, and the separate developer executable.
+
+```sh
+../run cargo build --locked --offline --release -p aero-app --no-default-features --features developer,desktop --bin aero-lab
+../run python3 -B tools/aero_studio.py --binary ../target/release/aero-lab --project ../rooms
+```
+
+A new project starts at tick 560 of the six-room route. Select a room, event, timeline tick or bookmark. The map shows the actor in gold, solid geometry, dashed reach and the forward tuning corridor. Drag a toy, valve, memory or beacon, or type its coordinates in millimetres. The editor checks the snapped footprint against room bounds and other objects, replays the route, then shows event changes for approval. **Require one stamp** protects the supplied route. Clear it only when authoring a different route, then test with **Play here**. **Verify route** compares uninterrupted play with checkpoint replay and requires one stamp and three openings.
+
+**Camera** renders the current player view. **Compare** renders the previous and current rules at the same input tick. A changed route can put the two cameras in different rooms. **Play here** starts a separate process at the selected replay state. Esc closes it. The playtest cannot save into a player's slot. **Export rules** writes a new rules file without replacing existing files. Pass `--input route.csv --rules rules.json` when opening a new Studio project with a different baseline.
+
+### Project storage
+
+The lab accepts `aero-lab --project DIR [INPUT.csv [RULES.json]]` with an existing directory. Each committed transaction writes a new immutable file. The highest revision holds the current rules, up to 32 combined undo and redo entries, named camera ticks, the route and base-layout identities and the resulting checkpoint digest. No state advances on a failed write. A second writer must reload after a competing publication. A damaged head fails explicitly. To recover, copy a known good revision file into a new empty folder with the same name and reopen using the original input and initial rules.
+
+The line protocol reads one JSON object per line. Send `{"op":"help"}` for available requests. A trial always dry-runs unless `commit` is true. Use the returned revision as the next write base. The frame request accepts `before` and `pixels` to return the prior revision or inline hex PPM. The game binary does not expose these requests.
+
+### Verification
+
+From the source folder, run these with fresh output paths. Rendering requires a GL context. For automated software rendering set `EGL_PLATFORM=surfaceless` and `LIBGL_ALWAYS_SOFTWARE=1`.
+
+```sh
+lab=../target/release/aero-lab
+../run python3 -B integration/verify_lab_project.py "$lab" --frames
+../run xvfb-run -a python3 -B integration/verify_studio.py "$lab" --frames
+../run xvfb-run -a bash integration/playtest_smoke.sh "$lab"
+../run python3 -B integration/verify_alternate.py "$lab" ../other-encounter
+../run python3 -B integration/profile_lab.py "$lab" ../lab-timings
+```
+
+The alternate layout exercise uses ordinary input. Keep the full witness private during a first-time playtest. The player-facing packet only needs the input prefix through room entry and the alternate rules. Machine completion cannot establish that an unfamiliar player will read the cues.

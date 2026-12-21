@@ -4,12 +4,14 @@ use three_d::{
     context::{self as gl, HasContext},
     Context,
 };
+type OverlayKey = (String, Option<(HeartPhase, bool)>, crate::HudStyle);
+
 pub(super) struct Hud {
     ctx: Context,
     program: gl::Program,
     vao: Option<gl::VertexArray>,
     texture: Option<gl::Texture>,
-    key: Option<(String, Option<(HeartPhase, bool)>, crate::HudStyle)>,
+    key: Option<OverlayKey>,
 }
 impl Hud {
     pub fn new(ctx: &Context) -> Result<Self, String> {

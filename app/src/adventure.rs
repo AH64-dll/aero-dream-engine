@@ -136,6 +136,12 @@ pub fn scene_options(
         shapes,
         prompt: Some(format!("{} | {}", s.area.to_uppercase(), s.objective)),
     };
+    // The toys are low. Pitch down far enough to see a target at the
+    // scripted 0.8 m interaction distance without changing axis or aim tests.
+    if s.area == "lullaby" {
+        v.camera.target[1] = y - 0.47;
+        v.tag.camera = "player-lullaby-pitch-v1".into();
+    }
     if s.seated {
         // The visible seat proxy has depth. Mount just clear of its right face and look
         // toward the actual authored television. Never rewrite the saved player pose.
@@ -178,6 +184,78 @@ pub fn scene_options(
             s.objective,
             prompt
         ));
+    }
+    if let Some(cue) = a.lullaby_cue() {
+        let mut hints = Vec::new();
+        if cue.slam_warning {
+            if let Some(heart) = v.shapes.iter().find(|o| o.id == "lullaby-heart") {
+                let [x, _, z] = heart.center;
+                let mut ring = Shape::cube(
+                    "slam.warning",
+                    [x, 0.06, z],
+                    [2.70, 2.70, 0.11],
+                    [255, 136, 84],
+                    Material::Glow,
+                );
+                ring.mesh = MeshKind::Ring;
+                let c = std::f32::consts::FRAC_1_SQRT_2;
+                ring.rotation = [c, 0., 0., c];
+                v.shapes.push(ring);
+            }
+            hints.push(
+                if cue.in_slam_zone {
+                    "SLAM - JUMP OR STEP BACK"
+                } else {
+                    "SLAM - STAY CLEAR"
+                }
+                .to_string(),
+            );
+        }
+        if let Some(ref id) = cue.tune_target {
+            if let Some(toy) = v.shapes.iter().find(|o| o.id == *id) {
+                let [x, y, z] = toy.center;
+                let mut focus = Shape::cube(
+                    "toy.focus",
+                    [x, y + 0.41, z],
+                    [0.105, 0.105, 0.075],
+                    [152, 255, 229],
+                    Material::Glow,
+                );
+                let (sn, cs) = std::f32::consts::FRAC_PI_8.sin_cos();
+                focus.rotation = [0., 0., sn, cs];
+                v.shapes.push(focus);
+            }
+        }
+        if let Some(t) = cue.open_ticks {
+            hints.push(format!("OPEN {}S", t.div_ceil(60)));
+            hints.push(
+                if s.actor != "Ren" {
+                    "TAB / BACK: SWAP TO REN"
+                } else if cue.strike_aligned {
+                    "J / X: STRIKE"
+                } else {
+                    "FACE THE HEART AND MOVE CLOSER"
+                }
+                .into(),
+            );
+        } else {
+            hints.push(format!(
+                "VERSE {} / {} OF 5",
+                s.verse,
+                s.toy_mask.count_ones()
+            ));
+            if let Some(t) = cue.regather_ticks {
+                hints.push(format!("REGROUP {}S", t.div_ceil(60)));
+            }
+            hints.push(if s.actor == "Ren" {
+                "TAB / BACK: SWAP TO SCIENTIST".into()
+            } else if let Some(target) = cue.tune_target {
+                format!("R / RS: TUNE {target}")
+            } else {
+                "FACE A TOY AND MOVE CLOSER".into()
+            });
+        }
+        v.prompt = Some(hints.join(" | "));
     }
     let (swing, gather, reward) = a.presentation_phase();
     adventure_feedback(
@@ -258,6 +336,7 @@ fn install_measured(
 #[derive(Default)]
 struct ContactNotice {
     hit_at: Option<u64>,
+    feedback: Option<(u64, &'static str)>,
 }
 #[cfg(feature = "pbr")]
 impl ContactNotice {
@@ -278,8 +357,24 @@ impl ContactNotice {
             })
         {
             self.hit_at = None;
+            self.feedback = None;
         }
         if view.area == "lullaby" && view.hp > 0 {
+            for ev in events {
+                let msg = match ev.kind.as_str() {
+                    "guard" => "BLOCKED - HEART SEALED",
+                    "miss" => "MISSED - CHECK AIM AND RANGE",
+                    "hurt" => "SLAM HIT",
+                    "regather" => "TOYS REGROUPED",
+                    "closed" => "OPENING ENDED",
+                    "hit" | "open" | "unmade" => {
+                        self.feedback = None;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                self.feedback = Some((ev.tick + 45, msg));
+            }
             if let Some(hit) = events
                 .iter()
                 .find(|e| e.kind == "hit" && e.subject == "lullaby-heart")
@@ -289,6 +384,15 @@ impl ContactNotice {
         }
     }
 
+    fn annotate(&self, view: &mut aero_presentation::SceneView) {
+        if let Some((until, msg)) = self.feedback {
+            if view.tag.tick < until {
+                if let Some(p) = &mut view.prompt {
+                    *p = format!("{msg} | {p}");
+                }
+            }
+        }
+    }
     fn display(
         &self,
         pixels: &mut aero_presentation::Capture,
@@ -466,7 +570,8 @@ pub fn rehearse(args: &[String]) -> Result<(), String> {
         if let (Some(g), Some(dir)) = (&mut gpu, &out) {
             let v = a.view();
             let t = std::time::Instant::now();
-            let view = scene_options(a, &Default::default(), reduced)?;
+            let mut view = scene_options(a, &Default::default(), reduced)?;
+            notice.annotate(&mut view);
             let build = t.elapsed().as_nanos() as u64;
             let t = std::time::Instant::now();
             let mut cap = g.render_area(&view, &v.area, reduced)?;
@@ -538,6 +643,22 @@ pub fn rehearse(args: &[String]) -> Result<(), String> {
 }
 #[cfg(feature = "desktop")]
 pub fn play(args: &[String]) -> Result<(), String> {
+    desktop_session(args, Adventure::new(), "Aero Engine")
+}
+
+/// Start from a replayed project state. No player save, replay or trace options
+/// are accepted here, so a playtest cannot replace the shipping player's slot.
+#[cfg(all(feature = "developer", feature = "desktop"))]
+pub fn playtest(world: Adventure, revision: u64) -> Result<(), String> {
+    desktop_session(
+        &[],
+        world,
+        &format!("Aero Dream Studio | Playtest r{revision}"),
+    )
+}
+
+#[cfg(feature = "desktop")]
+fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(), String> {
     use aero_presentation::{
         pbr::OfflineRenderer,
         sound::{LiveMix, Timbre},
@@ -545,7 +666,6 @@ pub fn play(args: &[String]) -> Result<(), String> {
         window::Window,
     };
     use std::time::{Duration, Instant};
-    let mut a = Adventure::new();
     let mut destination = None;
     use crate::settings::menu::{self, Menu, Outcome};
     let mut options: Option<Menu> = None;
@@ -692,7 +812,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
         None => g.window()?,
     };
     w.configure(&settings.bindings, settings.dead_zone)?;
-    w.set_title("Aero Engine")?;
+    w.set_title(title)?;
     let driver = w.driver.clone();
     let mode = if copy.is_some() { "copy" } else { "direct" };
     eprintln!(
@@ -819,7 +939,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
             host.set_title(if paused {
                 "Aero Engine | PAUSED"
             } else {
-                "Aero Engine"
+                title
             })?;
         }
         if paused || (k.unfocused && prescribed.is_none()) {
@@ -997,26 +1117,29 @@ pub fn play(args: &[String]) -> Result<(), String> {
             }
             let v = a.view();
             notice.observe(&v, cmd.attack, &e);
-            for ev in e
-                .iter()
-                .filter(|ev| !matches!(ev.kind.as_str(), "blocked" | "miss"))
-            {
-                let timbre = if ev.kind.contains("hit") {
-                    Timbre::Impact
-                } else if ev.kind.contains("open") || ev.kind.contains("memory") {
-                    Timbre::Chime
-                } else {
-                    Timbre::Hum
+            for ev in &e {
+                let (timbre, gain, ticks) = match ev.kind.as_str() {
+                    "warn" => (Timbre::Warning, 0.17, ev.value.clamp(1, 20) as u32),
+                    "hit" | "hurt" => (Timbre::Impact, 0.18, 9),
+                    "guard" => (Timbre::Deflect, 0.13, 10),
+                    "miss" => (Timbre::Miss, 0.10, 8),
+                    "unmade" | "open" | "memory" | "stamp" => (Timbre::Chime, 0.12, 10),
+                    _ => (Timbre::Hum, 0.10, 6),
                 };
-                if settings.captions {
+                if settings.captions
+                    && !matches!(
+                        ev.kind.as_str(),
+                        "guard" | "hurt" | "warn" | "closed" | "regather" | "hit" | "miss"
+                    )
+                {
                     caption = Some((ev.tick + 90, format!("{} {}", ev.kind, ev.subject)));
                 }
                 mix.emit(
                     &format!("{}-{}", ev.tick, ev.ordinal),
                     ev.tick,
                     timbre,
-                    0.12,
-                    6,
+                    gain,
+                    ticks,
                 )?;
             }
             let mut block = mix.block(v.tick, 1)?.volume(settings.effects);
@@ -1040,14 +1163,36 @@ pub fn play(args: &[String]) -> Result<(), String> {
         let simulated = Instant::now();
         let s = a.view();
         let mut view = scene_options(&a, &profile, reduced)?;
+        notice.annotate(&mut view);
         if let Some(prompt) = view.prompt.as_mut() {
-            for (name, original) in [("interact", "F"), ("retry", "ENTER")] {
-                if let Some(code) = settings.bindings.get(name) {
-                    *prompt = prompt.replace(
-                        &format!("| {original}: "),
-                        &format!("| {}: ", Window::key_name(*code)),
-                    );
-                }
+            if !settings.bindings.is_empty() {
+                *prompt = prompt
+                    .split(" | ")
+                    .map(|part| {
+                        for (name, original, suffix) in [
+                            ("retry", "ENTER", ":"),
+                            ("interact", "F", ":"),
+                            ("swap", "TAB", " /"),
+                            ("tune", "R", " /"),
+                            ("attack", "J", " /"),
+                        ] {
+                            if let Some(code) = settings.bindings.get(name) {
+                                if part
+                                    .strip_prefix(original)
+                                    .is_some_and(|rest| rest.starts_with(suffix))
+                                {
+                                    return format!(
+                                        "{}{}",
+                                        Window::key_name(*code),
+                                        &part[original.len()..]
+                                    );
+                                }
+                            }
+                        }
+                        part.to_owned()
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ");
             }
             if let Some((_, text)) = caption.as_ref().filter(|(until, _)| *until > s.tick) {
                 *prompt = format!("{text} | {prompt}");
@@ -1228,4 +1373,40 @@ fn buffered_taps_holds_and_focus_across_stalls() {
         ..Default::default()
     });
     assert_eq!(p.take(), AdventureInput::default());
+}
+
+#[cfg(all(test, feature = "pbr"))]
+#[test]
+fn lullaby_feedback_is_derived_and_survives_restore() {
+    use aero_presentation::MeshKind;
+    let mut a = Adventure::new();
+    let inputs = parse_adventure_input(ROUTE).unwrap();
+    for cmd in &inputs[..563] {
+        a.step(*cmd).unwrap();
+    }
+    let scene = scene_options(&a, &Default::default(), true).unwrap();
+    scene.validate().unwrap();
+    assert!(scene.prompt.unwrap().contains("TUNE bell"));
+    assert!(scene.shapes.iter().any(|o| o.id == "toy.focus"));
+    for (name, mesh) in [
+        ("bell", MeshKind::Bell),
+        ("moon", MeshKind::Crescent),
+        ("top", MeshKind::Spindle),
+        ("kite", MeshKind::Bevel),
+        ("doll", MeshKind::Sphere),
+    ] {
+        assert!(scene.shapes.iter().any(|o| o.id == name && o.mesh == mesh));
+    }
+    for cmd in &inputs[563..597] {
+        a.step(*cmd).unwrap();
+    }
+    let before = a.checkpoint();
+    let restored = Adventure::restore(&before).unwrap();
+    for reduced in [false, true] {
+        let view = scene_options(&restored, &Default::default(), reduced).unwrap();
+        view.validate().unwrap();
+        assert!(view.prompt.unwrap().contains("SLAM"));
+        assert!(view.shapes.iter().any(|o| o.id == "slam.warning"));
+    }
+    assert_eq!(restored.checkpoint(), before);
 }

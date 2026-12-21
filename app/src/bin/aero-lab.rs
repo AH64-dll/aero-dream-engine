@@ -13,6 +13,8 @@ use std::{
     io::{self, BufRead, Read, Write},
     path::Path,
 };
+#[path = "lab/project.rs"]
+mod project;
 type Result<T> = std::result::Result<T, String>;
 const STRIDE: usize = 120;
 const LIMIT: usize = 16384;
@@ -44,6 +46,12 @@ struct Check {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Help,
+    Bookmarks,
+    Bookmark {
+        base: u64,
+        name: String,
+        at: Option<usize>,
+    },
     Rules,
     Scene {
         at: usize,
@@ -78,6 +86,10 @@ enum Request {
     Frame {
         at: usize,
         #[serde(default)]
+        pixels: bool,
+        #[serde(default)]
+        before: bool,
+        #[serde(default)]
         reduced: bool,
     },
 }
@@ -89,6 +101,7 @@ struct Run {
 }
 impl Run {
     fn build(inputs: &[AdventureInput], rules: AdventureRules) -> Result<Self> {
+        rules.check_placement_conflicts()?;
         let mut world = Adventure::new();
         world.commit_rules(world.active_rules().0, rules.clone())?;
         let mut checkpoints = vec![world.checkpoint()];
@@ -157,6 +170,8 @@ fn counts(events: &[AdventureEvent]) -> BTreeMap<&str, i64> {
     m
 }
 struct Lab {
+    project: Option<project::Project>,
+    bookmarks: BTreeMap<String, usize>,
     revision: u64,
     inputs: Vec<AdventureInput>,
     input_hash: String,
@@ -171,14 +186,73 @@ impl Lab {
         if self.revision != base {
             return Err("stale-base".into());
         }
+        if let Some(project) = &self.project {
+            project.require(base)?;
+        }
+        Ok(())
+    }
+    fn apply(
+        &mut self,
+        next: Run,
+        undo: Vec<AdventureRules>,
+        redo: Vec<AdventureRules>,
+    ) -> Result<()> {
+        let revision = self.revision.checked_add(1).ok_or("revision exhausted")?;
+        if let Some(project) = &mut self.project {
+            project.save(
+                revision,
+                &self.input_hash,
+                &next,
+                &undo,
+                &redo,
+                &self.bookmarks,
+            )?;
+        }
+        self.revision = revision;
+        self.current = next;
+        self.undo = undo;
+        self.redo = redo;
         Ok(())
     }
     fn request(&mut self, req: Request) -> Result<Value> {
         use Request::*;
         match req {
             Help => Ok(
-                json!({"v":1,"ticks":self.inputs.len(),"input":self.input_hash,"build":aero_app::binary_identity(),"commands":["rules","scene","events","trial","verify","undo","redo","export"],"frame":cfg!(feature="pbr"),"events":Adventure::EVENT_KINDS,"history_limit":HISTORY,"example":{"op":"trial","base":self.revision,"moves":[{"id":"bell","x_mm":-2050,"z_mm":-2400,"snap_mm":50}],"checks":[{"kind":"stamp","count":1}],"commit":false}}),
+                json!({"v":1,"ticks":self.inputs.len(),"input":self.input_hash,"build":aero_app::binary_identity(),"commands":["rules","scene","events","trial","verify","undo","redo","export","bookmarks","bookmark"],"persistent":self.project.is_some(),"undo":self.undo.len(),"redo":self.redo.len(),"frame":cfg!(feature="pbr"),"events":Adventure::EVENT_KINDS,"history_limit":HISTORY,"example":{"op":"trial","base":self.revision,"moves":[{"id":"bell","x_mm":-2050,"z_mm":-2400,"snap_mm":50}],"checks":[{"kind":"stamp","count":1}],"commit":false}}),
             ),
+            Bookmarks => Ok(json!(self.bookmarks)),
+            Bookmark { base, name, at } => {
+                self.require(base)?;
+                if !project::valid_name(&name) {
+                    return Err("invalid bookmark name".into());
+                }
+                let mut next = self.bookmarks.clone();
+                if let Some(t) = at {
+                    if t > self.inputs.len() {
+                        return Err("tick-out-of-range".into());
+                    }
+                    next.insert(name, t);
+                } else {
+                    next.remove(&name);
+                }
+                if next.len() > 32 || next == self.bookmarks {
+                    return Err("bookmark limit or no change".into());
+                }
+                let revision = base.checked_add(1).ok_or("revision exhausted")?;
+                if let Some(project) = &mut self.project {
+                    project.save(
+                        revision,
+                        &self.input_hash,
+                        &self.current,
+                        &self.undo,
+                        &self.redo,
+                        &next,
+                    )?;
+                }
+                self.revision = revision;
+                self.bookmarks = next;
+                Ok(json!(self.bookmarks))
+            }
             Rules => Ok(json!(self.current.rules)),
             Scene { at, kind } => {
                 let w = self.current.at(&self.inputs, at)?;
@@ -271,36 +345,51 @@ impl Lab {
                     .count();
                 let receipt = json!({"committed":commit,"fields":fields,"objects":ids,"candidate":candidate.final_hash,"event_count_delta":delta,"first_difference":{"before":self.current.events.get(first),"after":candidate.events.get(first)},"checked":observed});
                 if commit {
-                    if self.undo.len() >= HISTORY {
-                        self.undo.remove(0);
+                    let mut undo = self.undo.clone();
+                    if undo.len() >= HISTORY {
+                        undo.remove(0);
                     }
-                    self.undo.push(self.current.rules.clone());
-                    self.redo.clear();
-                    self.current = candidate;
-                    self.revision += 1;
+                    undo.push(self.current.rules.clone());
+                    self.apply(candidate, undo, Vec::new())?;
                 }
                 Ok(receipt)
             }
             Undo { base } | Redo { base } => {
                 self.require(base)?;
+                let mut undo = self.undo.clone();
+                let mut redo = self.redo.clone();
                 let (source, dest) = if matches!(req, Undo { .. }) {
-                    (&mut self.undo, &mut self.redo)
+                    (&mut undo, &mut redo)
                 } else {
-                    (&mut self.redo, &mut self.undo)
+                    (&mut redo, &mut undo)
                 };
-                let next = Run::build(&self.inputs, source.last().ok_or("empty-history")?.clone())?;
-                source.pop();
+                let next = Run::build(&self.inputs, source.pop().ok_or("empty-history")?)?;
                 dest.push(self.current.rules.clone());
-                self.current = next;
-                self.revision += 1;
+                self.apply(next, undo, redo)?;
                 Ok(json!({"hash":self.current.final_hash}))
             }
             Export => Ok(
                 json!([{"before_tick":1,"expected_revision":Adventure::new().active_rules().0,"rules":self.current.rules}]),
             ),
             #[cfg(feature = "pbr")]
-            Frame { at, reduced } => {
-                let w = self.current.at(&self.inputs, at)?;
+            Frame {
+                at,
+                reduced,
+                pixels,
+                before,
+            } => {
+                self.require(self.revision)?;
+                let prior;
+                let run = if before {
+                    prior = Run::build(
+                        &self.inputs,
+                        self.undo.last().ok_or("empty-history")?.clone(),
+                    )?;
+                    &prior
+                } else {
+                    &self.current
+                };
+                let w = run.at(&self.inputs, at)?;
                 let scene = aero_app::adventure::scene_options(&w, &Default::default(), reduced)?;
                 if self.gpu.is_none() {
                     let mut g = aero_presentation::pbr::OfflineRenderer::new(640, 360)?;
@@ -310,15 +399,44 @@ impl Lab {
                 let g = self.gpu.as_mut().unwrap();
                 let cap = g.render_area(&scene, &w.view().area, reduced)?;
                 cap.require(&scene.tag)?;
-                Ok(
-                    json!({"origin":"offscreen","size":[640,360],"tick":at,"reduced":reduced,"camera":"player","build":cap.tag.build,"content":cap.tag.content,"rule":cap.tag.rule,"shader":cap.tag.shader,"session":cap.tag.session,"rgba8":sha256(cap.pixels.as_flattened()),"driver":g.driver}),
-                )
+                let mut response = json!({"origin":"offscreen","before":before,"input":self.input_hash,"project_revision":self.revision,"size":[640,360],"tick":at,"reduced":reduced,"camera":"player","build":cap.tag.build,"content":cap.tag.content,"rule":cap.tag.rule,"shader":cap.tag.shader,"session":cap.tag.session,"rgba8":sha256(cap.pixels.as_flattened()),"driver":g.driver});
+                if pixels {
+                    use std::fmt::Write as _;
+                    let data = cap.ppm();
+                    let mut hex = String::with_capacity(data.len() * 2);
+                    for byte in data {
+                        write!(&mut hex, "{byte:02x}").unwrap();
+                    }
+                    response["ppm_hex"] = Value::String(hex);
+                }
+                Ok(response)
             }
         }
     }
 }
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
+    let mut args = std::env::args_os().skip(1).peekable();
+    #[cfg(feature = "desktop")]
+    let playtest = if args.peek().is_some_and(|arg| arg == "--playtest") {
+        args.next();
+        let revision = args
+            .next()
+            .and_then(|v| v.to_str()?.parse::<u64>().ok())
+            .ok_or("expected project revision")?;
+        let at = args
+            .next()
+            .and_then(|v| v.to_str()?.parse::<usize>().ok())
+            .ok_or("expected replay tick")?;
+        Some((revision, at))
+    } else {
+        None
+    };
+    let project_dir = if args.peek().is_some_and(|arg| arg == "--project") {
+        args.next();
+        Some(args.next().ok_or("expected project directory")?)
+    } else {
+        None
+    };
     let input = if let Some(file) = args.next() {
         read_capped(Path::new(&file), 2_000_000)?
     } else {
@@ -331,11 +449,13 @@ fn main() -> Result<()> {
         AdventureRules::authored()
     };
     if args.next().is_some() {
-        return Err("usage: aero-lab [INPUT.csv [RULES.json]]".into());
+        return Err("usage: aero-lab [--project DIR] [INPUT.csv [RULES.json]]".into());
     }
     let inputs = parse_adventure_input(std::str::from_utf8(&input).map_err(|_| "input encoding")?)?;
     let current = Run::build(&inputs, rules)?;
     let mut lab = Lab {
+        project: None,
+        bookmarks: BTreeMap::new(),
         revision: 1,
         inputs,
         input_hash: sha256(&input),
@@ -345,6 +465,19 @@ fn main() -> Result<()> {
         #[cfg(feature = "pbr")]
         gpu: None,
     };
+    if let Some(dir) = project_dir {
+        lab.project = Some(project::Project::open(Path::new(&dir), &mut lab)?);
+    }
+    #[cfg(feature = "desktop")]
+    if let Some((revision, at)) = playtest {
+        lab.require(revision)?;
+        let world = lab.current.at(&lab.inputs, at)?;
+        eprintln!(
+            "Playtest r{revision} / tick {at} / state {}",
+            sha256(&world.checkpoint())
+        );
+        return aero_app::adventure::playtest(world, revision);
+    }
     let mut stdin = io::stdin().lock();
     let mut out = io::stdout().lock();
     loop {

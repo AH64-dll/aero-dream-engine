@@ -610,19 +610,125 @@ pub(crate) fn furnish(v: &mut SceneView) {
                 Material::Glow,
                 MeshKind::Sphere,
             );
-        } else if leaf.ends_with("memory")
-            || matches!(
-                leaf,
-                "green" | "blue" | "apricot" | "bell" | "top" | "moon" | "kite" | "doll"
-            )
-        {
-            s.mesh = if leaf == "moon" || leaf == "bell" {
-                MeshKind::Ring
-            } else if leaf == "kite" {
-                MeshKind::Bevel
-            } else {
-                MeshKind::Sphere
-            };
+        } else if leaf == "bell" {
+            s.mesh = MeshKind::Bell;
+            s.color = [241, 167, 65];
+            s.size[1] *= 0.75;
+            part(
+                "clapper",
+                [0., -0.41, 0.],
+                [0.29, 0.26, 0.29],
+                cream,
+                Material::Metal,
+                MeshKind::Sphere,
+            );
+            part(
+                "handle",
+                [0., 0.43, 0.],
+                [0.27, 0.26, 0.31],
+                ink,
+                Material::Metal,
+                MeshKind::Ring,
+            );
+        } else if leaf == "kite" {
+            s.mesh = MeshKind::Bevel;
+            s.color = [237, 94, 118];
+            s.size = [sz[0] * 0.67, sz[1] * 0.67, sz[2] * 0.40];
+            s.rotation = [
+                0.,
+                0.,
+                (std::f32::consts::FRAC_PI_8).sin(),
+                (std::f32::consts::FRAC_PI_8).cos(),
+            ];
+            part(
+                "spar",
+                [0., 0., 0.23],
+                [0.055, 0.92, 0.07],
+                cream,
+                Material::Matte,
+                MeshKind::Bevel,
+            );
+            part(
+                "crossbar",
+                [0., 0., 0.24],
+                [0.92, 0.05, 0.07],
+                cream,
+                Material::Matte,
+                MeshKind::Bevel,
+            );
+            part(
+                "tail",
+                [0., -0.55, 0.],
+                [0.18, 0.11, 0.1],
+                ice,
+                Material::Glow,
+                MeshKind::Bevel,
+            );
+        } else if leaf == "top" {
+            s.mesh = MeshKind::Spindle;
+            s.color = [71, 192, 183];
+            s.size[1] *= 0.74;
+            part(
+                "peg",
+                [0., 0.43, 0.],
+                [0.15, 0.25, 0.15],
+                ink,
+                Material::Metal,
+                MeshKind::Bevel,
+            );
+            part(
+                "band",
+                [0., 0.08, 0.],
+                [1.02, 0.1, 1.02],
+                cream,
+                Material::Glow,
+                MeshKind::Sphere,
+            );
+        } else if leaf == "moon" {
+            s.mesh = MeshKind::Crescent;
+            s.color = [255, 219, 123];
+            s.material = Material::Glow;
+            part(
+                "star",
+                [0.17, 0.05, 0.],
+                [0.19, 0.19, 0.19],
+                ice,
+                Material::Glow,
+                MeshKind::Sphere,
+            );
+        } else if leaf == "doll" {
+            s.mesh = MeshKind::Sphere;
+            s.size = [sz[0] * 0.78, sz[1] * 0.61, sz[2] * 0.75];
+            s.center[1] -= sz[1] * 0.18;
+            s.color = [168, 115, 207];
+            part(
+                "head",
+                [0., 0.27, 0.],
+                [0.75, 0.43, 0.75],
+                cream,
+                Material::Matte,
+                MeshKind::Sphere,
+            );
+            for (name, d) in [("left", -1.), ("right", 1.)] {
+                part(
+                    name,
+                    [d * 0.14, 0.28, 0.35],
+                    [0.10, 0.07, 0.09],
+                    ink,
+                    Material::Matte,
+                    MeshKind::Sphere,
+                );
+                part(
+                    &format!("arm-{name}"),
+                    [d * 0.42, 0., 0.],
+                    [0.22, 0.16, 0.23],
+                    cream,
+                    Material::Matte,
+                    MeshKind::Sphere,
+                );
+            }
+        } else if leaf.ends_with("memory") || matches!(leaf, "green" | "blue" | "apricot") {
+            s.mesh = MeshKind::Sphere;
             part(
                 "collar",
                 [0., -0.30, 0.],

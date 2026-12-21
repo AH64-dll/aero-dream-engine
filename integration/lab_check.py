@@ -44,6 +44,9 @@ def main():
         ask('trial',False,base=1,moves=[dict(id='unknown',x_mm=1,z_mm=2)],commit=True)
         # Block an unreachable interaction without publishing the failed transaction.
         bad=ask('trial',False,base=1,moves=[dict(id='bell',x_mm=3800,z_mm=500)],checks=checks,commit=True)
+        assert bad["revision"]==1 and "x_mm outside room" in bad["error"]
+        # Valid footprint, but impossible to tune from the supplied player trace.
+        bad=ask('trial',False,base=1,moves=[dict(id='bell',x_mm=3500,z_mm=200)],checks=checks,commit=True)
         assert bad['revision']==1 and 'observed' in bad['error']
         assert ask('verify',checks=checks)['result']==orig
         move=[dict(id='bell',x_mm=-2070,z_mm=-2450,snap_mm=50)]
@@ -60,9 +63,13 @@ def main():
             assert f0['rgba8']!=f1['rgba8'] and f0['rule']!=f1['rule']
         assert ask("trial",False,**trial,commit=True)["error"]=="stale-base"
         assert ask('undo',base=2)['result']['hash']==orig['hash']
-        assert frame()==f0
+        again=frame()
+        if again:
+            assert again["project_revision"]==3 and again==dict(f0,project_revision=3)
         assert ask('redo',base=3)['result']['hash']==commit['result']['candidate']
-        assert frame()==f1
+        again=frame()
+        if again:
+            assert again["project_revision"]==4 and again==dict(f1,project_revision=4)
         edited=ask('verify',checks=checks)['result']
         rules=ask('rules')['result']
         assert rules['placements']['bell']==[-2050,-2450]

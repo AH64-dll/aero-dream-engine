@@ -494,6 +494,28 @@ impl OfflineRenderer {
                     MeshKind::Box => td::CpuMesh::cube(),
                     MeshKind::Bevel => meshes::bevel(),
                     MeshKind::Ring => meshes::ring(),
+                    MeshKind::Bell => meshes::turned(&[
+                        (-1., 0.),
+                        (-1., 0.97),
+                        (-0.88, 1.),
+                        (-0.68, 0.80),
+                        (-0.37, 0.68),
+                        (0.4, 0.58),
+                        (0.73, 0.46),
+                        (0.95, 0.26),
+                        (1., 0.),
+                    ]),
+                    MeshKind::Spindle => meshes::turned(&[
+                        (-1., 0.),
+                        (-0.8, 0.12),
+                        (-0.23, 0.72),
+                        (0.16, 1.),
+                        (0.37, 0.98),
+                        (0.70, 0.72),
+                        (0.87, 0.44),
+                        (1., 0.),
+                    ]),
+                    MeshKind::Crescent => meshes::crescent(),
                     MeshKind::Sphere => td::CpuMesh::sphere(16),
                 };
                 td::Gm::new(

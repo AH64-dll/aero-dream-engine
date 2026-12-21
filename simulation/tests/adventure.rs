@@ -229,3 +229,112 @@ fn placed_trigger_agrees_with_scene_and_round_trip() {
         .iter()
         .any(|e| e.kind == "valve" && e.subject == "east-valve"));
 }
+
+#[test]
+fn lullaby_hints_and_contacts_follow_physical_windows() {
+    let inputs = parse_adventure_input(SCRIPT).unwrap();
+    let at = |n| {
+        let mut a = Adventure::new();
+        replay_adventure(&mut a, &inputs[..n]).unwrap();
+        a
+    };
+    let mut bell = at(563);
+    let state = bell.checkpoint();
+    assert_eq!(
+        bell.lullaby_cue().unwrap().tune_target.as_deref(),
+        Some("bell")
+    );
+    assert_eq!(bell.checkpoint(), state);
+    let e = bell.step(inputs[563]).unwrap();
+    assert!(e.iter().any(|e| e.kind == "unmade" && e.subject == "bell"));
+    assert_eq!(bell.lullaby_cue().unwrap().tune_target, None);
+    assert_eq!(bell.lullaby_cue().unwrap().regather_ticks, Some(300));
+    assert!(!bell
+        .step(inputs[564])
+        .unwrap()
+        .iter()
+        .any(|e| e.kind == "unmade"));
+    assert!(!at(596).lullaby_cue().unwrap().slam_warning);
+    let warning = at(597);
+    assert!(warning.lullaby_cue().unwrap().slam_warning);
+    assert_eq!(
+        warning.lullaby_cue(),
+        Adventure::restore(&warning.checkpoint())
+            .unwrap()
+            .lullaby_cue()
+    );
+    assert!(!at(612).lullaby_cue().unwrap().slam_warning);
+    let ready = at(658);
+    assert!(ready.lullaby_cue().unwrap().strike_aligned);
+    for (offset, expected) in [(-1, "hit"), (0, "guard"), (1, "guard")] {
+        let mut a = Adventure::restore(&ready.checkpoint()).unwrap();
+        let remaining = a.lullaby_cue().unwrap().open_ticks.unwrap() as i64;
+        let start = remaining + offset - i64::from(a.active_rules().1.hit_begin);
+        let mut results = vec![];
+        for i in 1..=start + 20 {
+            let e = a
+                .step(AdventureInput {
+                    attack: i == start,
+                    ..Default::default()
+                })
+                .unwrap();
+            results.extend(
+                e.into_iter()
+                    .filter(|e| matches!(e.kind.as_str(), "hit" | "guard" | "miss")),
+            );
+        }
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].kind, expected);
+        assert_eq!(
+            results[0].tick,
+            (ready.tick() as i64 + remaining + offset) as u64
+        );
+    }
+    for interrupt in [false, true] {
+        let mut a = Adventure::restore(&ready.checkpoint()).unwrap();
+        let mut misses = vec![];
+        for n in 0..24 {
+            for e in a
+                .step(AdventureInput {
+                    attack: n == 0,
+                    turn: i8::from(n == 0),
+                    interrupt: interrupt && n == 2,
+                    ..Default::default()
+                })
+                .unwrap()
+            {
+                assert!(!matches!(e.kind.as_str(), "hit" | "guard"));
+                if e.kind == "miss" {
+                    misses.push(e.tick);
+                }
+            }
+        }
+        assert_eq!(misses, if interrupt { vec![] } else { vec![666] });
+    }
+}
+
+#[test]
+fn every_opening_expires_on_its_pinned_tick() {
+    let mut a = Adventure::new();
+    let mut seen = 0;
+    for cmd in parse_adventure_input(SCRIPT).unwrap() {
+        for e in a.step(cmd).unwrap() {
+            if e.kind != "open" {
+                continue;
+            }
+            seen += 1;
+            let mut branch = Adventure::restore(&a.checkpoint()).unwrap();
+            for left in (1..=e.value as u64).rev() {
+                assert_eq!(branch.lullaby_cue().unwrap().open_ticks, Some(left));
+                let expired = branch
+                    .step(Default::default())
+                    .unwrap()
+                    .iter()
+                    .any(|x| x.kind == "closed");
+                assert_eq!(expired, left == 1);
+            }
+            assert!(!branch.view().open);
+        }
+    }
+    assert_eq!(seen, 3);
+}

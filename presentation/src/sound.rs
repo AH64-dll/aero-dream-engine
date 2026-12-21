@@ -9,6 +9,9 @@ fn cycle_phase(sample: usize) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Timbre {
     Impact,
+    Warning,
+    Deflect,
+    Miss,
     Chime,
     Hum,
 }
@@ -57,6 +60,12 @@ pub fn mix(start: u64, ticks: u32, cues: &[Cue<'_>]) -> Result<Mix, String> {
             let (f, e) = match c.timbre {
                 Timbre::Hum => (60., 1.),
                 Timbre::Chime => (660., (-3. * u).exp()),
+                Timbre::Warning => (
+                    210. + 160. * u,
+                    0.65 + 0.35 * (u * std::f32::consts::TAU * 2.).cos(),
+                ),
+                Timbre::Deflect => (970. - 75. * u, (-7. * u).exp()),
+                Timbre::Miss => (300. - 115. * u, (u * std::f32::consts::PI).sin()),
                 Timbre::Impact => (115. + 30. * (1. - u), (-5. * u).exp()),
             };
             let envelope = (t * 400.).min(1.) * ((1. - u) * 60.).min(1.) * e;
@@ -320,4 +329,43 @@ fn silent_mix_retains_markers() {
     assert_eq!(block.pcm, vec![0, 0, 0]);
     assert_eq!(block.peak, 0);
     assert_eq!(block.markers.len(), 1);
+}
+
+#[test]
+fn combat_audio_is_distinct_and_independent_of_block_size() {
+    let mut waves = Vec::new();
+    for timbre in [
+        Timbre::Warning,
+        Timbre::Miss,
+        Timbre::Deflect,
+        Timbre::Impact,
+    ] {
+        let mut live = LiveMix::new();
+        live.emit("tick-602.0", 602, timbre, 0.15, 20).unwrap();
+        let mut samples = Vec::new();
+        let mut markers = Vec::new();
+        for tick in 600..624 {
+            let block = live.block(tick, 1).unwrap();
+            markers.extend(block.markers);
+            samples.extend(block.pcm);
+        }
+        let reference = mix(
+            600,
+            24,
+            &[Cue {
+                id: "tick-602.0",
+                tick: 602,
+                timbre,
+                gain: 0.15,
+                duration_ticks: 20,
+            }],
+        )
+        .unwrap();
+        assert_eq!(samples, reference.pcm);
+        assert_eq!(markers.len(), 1);
+        assert!(reference.peak > 1000 && reference.peak < 6000);
+        assert!(!waves.contains(&samples));
+        waves.push(samples);
+        assert_eq!(reference.volume(0).peak, 0);
+    }
 }
