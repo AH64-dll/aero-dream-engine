@@ -53,6 +53,10 @@ enum Request {
         at: Option<usize>,
     },
     Rules,
+    Deps {
+        #[serde(default)]
+        id: Option<String>,
+    },
     Scene {
         at: usize,
         kind: Option<String>,
@@ -162,6 +166,94 @@ fn snap(n: i32, grid: i32) -> Result<i32> {
     }
     Ok(((n.abs() + grid / 2) / grid) * grid * n.signum())
 }
+fn dependency_edges(
+    id: &str,
+    kind: &str,
+) -> (
+    &'static [&'static str],
+    &'static [&'static str],
+    &'static [&'static str],
+) {
+    match kind {
+        "valve" => (
+            &[],
+            &["drain", "lab-door"],
+            &["use_radius_mm", "exit_fade_ticks"],
+        ),
+        "desk" => (
+            &[],
+            &["gravity-console", "lab-door"],
+            &["desk_delay_ticks", "scatter_ticks", "effect_seed"],
+        ),
+        "switch" => (
+            &["desk"],
+            &["lab-door"],
+            &["flip_delay_ticks", "gravity_per_tick"],
+        ),
+        "memory" => (
+            &[],
+            &["television", "reading-seat", "sofa"],
+            &["use_radius_mm", "first_memory_x_offset_mm"],
+        ),
+        "seat" => (&[], &["television"], &["seat_camera_lift_mm"]),
+        "tuner" => (
+            &[
+                "amber-memory",
+                "river-memory",
+                "park-memory",
+                "evening-memory",
+                "porch-memory",
+                "rain-memory",
+            ],
+            &["sofa"],
+            &["tv_hum_millidb"],
+        ),
+        "toy" => (
+            &[],
+            &["lullaby-heart", "arcade-gate"],
+            &["gather_ticks", "open_ticks"],
+        ),
+        "enemy" => (
+            &["bell", "kite", "top", "doll", "moon"],
+            &["arcade-gate"],
+            &[
+                "slam_warn_tick",
+                "slam_impact_tick",
+                "hit_begin",
+                "hit_end",
+                "recovery",
+                "retry_delay_ticks",
+            ],
+        ),
+        "beacon" if id == "horizon" => (&["return"], &[], &[]),
+        "beacon" => (&[], &["return"], &["use_radius_mm"]),
+        "portal" => (&[], &[], &["exit_fade_ticks"]),
+        _ => (&[], &[], &[]),
+    }
+}
+fn rule_affected_objects(field: &str) -> &'static [&'static str] {
+    match field {
+        "slam_warn_tick" | "slam_impact_tick" | "hit_begin" | "hit_end" | "recovery"
+        | "retry_delay_ticks" => &["lullaby-heart", "arcade-gate"],
+        "gather_ticks" | "open_ticks" => &["bell", "kite", "top", "doll", "moon", "lullaby-heart"],
+        "desk_delay_ticks" | "scatter_ticks" | "effect_seed" => &["desk"],
+        "flip_delay_ticks" | "gravity_per_tick" => &["gravity-console", "lab-door"],
+        "first_memory_x_offset_mm" => &["amber-memory", "television"],
+        "seat_camera_lift_mm" => &["reading-seat", "television"],
+        "tv_hum_millidb" => &["television", "sofa"],
+        "exit_fade_ticks" => &["drain", "lab-door"],
+        "use_radius_mm" => &[
+            "east-valve",
+            "west-valve",
+            "central-valve",
+            "drain",
+            "green",
+            "blue",
+            "apricot",
+        ],
+        _ => &[],
+    }
+}
 fn counts(events: &[AdventureEvent]) -> BTreeMap<&str, i64> {
     let mut m = BTreeMap::new();
     for e in events {
@@ -218,7 +310,7 @@ impl Lab {
         use Request::*;
         match req {
             Help => Ok(
-                json!({"v":1,"ticks":self.inputs.len(),"input":self.input_hash,"build":aero_app::binary_identity(),"commands":["rules","scene","events","trial","verify","undo","redo","export","bookmarks","bookmark"],"persistent":self.project.is_some(),"undo":self.undo.len(),"redo":self.redo.len(),"frame":cfg!(feature="pbr"),"events":Adventure::EVENT_KINDS,"history_limit":HISTORY,"example":{"op":"trial","base":self.revision,"moves":[{"id":"bell","x_mm":-2050,"z_mm":-2400,"snap_mm":50}],"checks":[{"kind":"stamp","count":1}],"commit":false}}),
+                json!({"v":1,"ticks":self.inputs.len(),"input":self.input_hash,"build":aero_app::binary_identity(),"commands":["rules","deps","scene","events","trial","verify","undo","redo","export","bookmarks","bookmark"],"persistent":self.project.is_some(),"undo":self.undo.len(),"redo":self.redo.len(),"frame":cfg!(feature="pbr"),"events":Adventure::EVENT_KINDS,"history_limit":HISTORY,"example":{"op":"trial","base":self.revision,"moves":[{"id":"bell","x_mm":-2050,"z_mm":-2400,"snap_mm":50}],"checks":[{"kind":"stamp","count":1}],"commit":false}}),
             ),
             Bookmarks => Ok(json!(self.bookmarks)),
             Bookmark { base, name, at } => {
@@ -254,6 +346,49 @@ impl Lab {
                 Ok(json!(self.bookmarks))
             }
             Rules => Ok(json!(self.current.rules)),
+            Deps { id } => {
+                let mut entries = Vec::new();
+                let mut seen = BTreeSet::new();
+                let rules_sha =
+                    sha256(&serde_json::to_vec(&self.current.rules).map_err(|e| e.to_string())?);
+                let mut all_objects = Vec::new();
+                for tick in [0usize, 140, 325, 530, 1145, 1285] {
+                    if tick <= self.inputs.len() {
+                        let w = self.current.at(&self.inputs, tick)?;
+                        let area = w.view().area;
+                        for o in w.objects() {
+                            if seen.insert(o.id.clone()) {
+                                all_objects.push((area.clone(), o));
+                            }
+                        }
+                    }
+                }
+                for (area, o) in &all_objects {
+                    if id.as_ref().is_some_and(|want| want != &o.id) {
+                        continue;
+                    }
+                    let (depends_on, affects, rule_fields) = dependency_edges(&o.id, &o.kind);
+                    entries.push(json!({
+                        "id": o.id,
+                        "area": area,
+                        "kind": o.kind,
+                        "source_fixture": "fixtures/gameplay/adventure/rooms.csv",
+                        "depends_on": depends_on,
+                        "affects": affects,
+                        "rule_fields": rule_fields,
+                    }));
+                }
+                if id.is_some() && entries.is_empty() {
+                    return Err("unknown-object".into());
+                }
+                Ok(json!({
+                    "source": "fixtures/gameplay/adventure/rooms.csv",
+                    "project_revision": self.revision,
+                    "rules_sha256": rules_sha,
+                    "input_sha256": self.input_hash,
+                    "objects": entries,
+                }))
+            }
             Scene { at, kind } => {
                 let w = self.current.at(&self.inputs, at)?;
                 let mut objects = w.objects();
@@ -343,7 +478,27 @@ impl Lab {
                     .zip(&candidate.events)
                     .take_while(|(a, b)| a == b)
                     .count();
-                let receipt = json!({"committed":commit,"fields":fields,"objects":ids,"candidate":candidate.final_hash,"event_count_delta":delta,"first_difference":{"before":self.current.events.get(first),"after":candidate.events.get(first)},"checked":observed});
+                let mut affected = BTreeSet::new();
+                for obj in &ids {
+                    affected.insert(obj.clone());
+                    let kind = match obj.as_str() {
+                        "east-valve" | "west-valve" | "central-valve" => "valve",
+                        "bell" | "kite" | "top" | "doll" | "moon" => "toy",
+                        "green" | "blue" | "apricot" => "beacon",
+                        _ if obj.ends_with("-memory") => "memory",
+                        _ => "",
+                    };
+                    let (_, downstream, _) = dependency_edges(obj, kind);
+                    for d in downstream {
+                        affected.insert((*d).to_string());
+                    }
+                }
+                for f in &fields {
+                    for d in rule_affected_objects(f) {
+                        affected.insert((*d).to_string());
+                    }
+                }
+                let receipt = json!({"committed":commit,"fields":fields,"objects":ids,"affected_objects":affected,"candidate":candidate.final_hash,"event_count_delta":delta,"first_difference":{"before":self.current.events.get(first),"after":candidate.events.get(first)},"checked":observed});
                 if commit {
                     let mut undo = self.undo.clone();
                     if undo.len() >= HISTORY {

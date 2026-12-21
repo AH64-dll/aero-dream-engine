@@ -36,6 +36,10 @@ with tempfile.TemporaryDirectory() as tmp:
     saved=trial(first,1,move(-2040,-2650))
     assert saved["revision"]==2
     assert saved["result"]["candidate"]==dry["result"]["candidate"]
+    assert "lullaby-heart" in dry["result"]["affected_objects"]
+    deps=ask(first,"deps",id="bell")["result"]["objects"]
+    assert deps and "lullaby-heart" in deps[0]["affects"]
+    ask(first,"deps",False,id="does-not-exist")
     assert trial(second,1,move(-2000,-2500),False)["error"].startswith("stale-project")
     assert ask(second,"rules")["revision"]==1
     close(second)

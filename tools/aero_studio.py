@@ -232,6 +232,9 @@ class Studio:
         tk.Checkbutton(right, text="Require one stamp", variable=self.protect,
                        bg=PANEL, fg=FG, activebackground=PANEL, activeforeground=FG,
                        selectcolor=FIELD, font=(FONT, 10), anchor="w").pack(fill="x", pady=(10, 0))
+        heading(right, "DEPENDENCIES")
+        self.deps_label = label(right, "Source: rooms.csv", SUB, 9, wraplength=215, justify="left")
+        self.deps_label.pack(fill="x", pady=(0, 6))
         heading(right, "ROUTE EVENTS")
         self.events = tk.Listbox(right, bg=PANEL, fg=SUB, bd=0, highlightthickness=0,
                                  selectbackground=FIELD, selectforeground=MINT,
@@ -391,6 +394,17 @@ class Studio:
         self.x.set(o["center"][0] if o else "")
         self.z.set(o["center"][2] if o else "")
         self.details.config(text=self.describe(o) if o else "")
+        if o:
+            try:
+                info = self.lab.ask("deps", id=name)
+                rows = info.get("objects") or []
+                if rows:
+                    r = rows[0]
+                    up = ", ".join(r["depends_on"]) or "none"
+                    down = ", ".join(r["affects"]) or "none"
+                    self.deps_label.config(text=f'Src: rooms.csv\nNeeds: {up}\nAffects: {down}')
+            except Exception:
+                self.deps_label.config(text="Src: rooms.csv")
         for w in [*self.entries, self.move_btn]:
             w.config(state="normal" if editable else "disabled")
 
@@ -561,7 +575,8 @@ class Studio:
         before,after = diff["before"],diff["after"]
         def describe(ev):
             return f'{ev["tick"]}   {ev["kind"]}   {ev["subject"]}' if ev else "None"
-        msg = f'{summary}\n\nFirst difference\nBefore   {describe(before)}\nAfter     {describe(after)}'
+        aff = ", ".join(receipt.get("affected_objects") or []) or "none"
+        msg = f'{summary}\nAffected: {aff}\n\nFirst difference\nBefore   {describe(before)}\nAfter     {describe(after)}'
         if not messagebox.askokcancel("Apply this revision?",msg,parent=self.root):
             self.seek(self.tick)
             self.rule_value()

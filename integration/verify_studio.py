@@ -38,6 +38,7 @@ with tempfile.TemporaryDirectory() as project:
         assert ui.value.get()=="60"
     ui.verify()
     assert "matched" in ui.status["text"]
+    assert "Affects:" in ui.deps_label["text"]
     with patch("aero_studio.simpledialog.askstring",return_value="First toy"):
         ui.bookmark()
     ui.seek(20)
