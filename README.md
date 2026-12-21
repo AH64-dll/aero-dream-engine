@@ -36,3 +36,17 @@ cargo run --locked -p aero-app --features desktop -- adventure --replay my-run.c
 ```
 
 `adventure-demo` accepts a CSV of ordinary controls and can capture offscreen evidence. It is not blind discovery. Privileged author interventions require the explicit developer build and are labeled; the shipping app rejects them. The review protocol has a separate executable, never an open player port. See `integration/GATE-LIMITS.md` for boundaries and `scenarios/frozen-edits.tsv` for the fixed edits.
+
+### Progress and recovery
+
+Use an existing directory for each player. Run these commands from the development source tree with the built player.
+
+```sh
+mkdir -p ../saves/player1
+../target/release/aero-app adventure --slot ../saves/player1 --size 1920x1080
+../target/release/aero-app slot-history ../saves/player1
+```
+
+Press P or controller Start to pause. Use F or controller Y while paused to save. Wait for the generation number, then resume with P or Start. The pause panel follows remapped keys. Esc exits and saves when a slot is active. Without a slot, the panel shows that progress saving is unavailable.
+
+History lists newest first. A damaged newest save prevents automatic loading. To play an earlier generation, append `--recover 1` to the adventure command, substituting a valid number from history. Saving after recovery creates a new generation and preserves existing files. Only one process should write to a slot. Use separate runs for recording, tracing and exact replay checkpoints.

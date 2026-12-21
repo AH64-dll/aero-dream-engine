@@ -723,6 +723,10 @@ pub fn play(args: &[String]) -> Result<(), String> {
     let mut clock = aero_kernel::clock::StepClock::default();
     let mut caption = None;
     let mut paused = false;
+    let mut saved_tick = None;
+    let pause_key = Window::key_name(*settings.bindings.get("pause").unwrap_or(&19));
+    let save_key = Window::key_name(*settings.bindings.get("interact").unwrap_or(&9));
+    let mut pause_message = String::new();
     let t0 = Instant::now();
     let mut last = t0;
     let mut previous = None;
@@ -742,8 +746,17 @@ pub fn play(args: &[String]) -> Result<(), String> {
         if k.quit {
             break;
         }
-        if k.pause && prescribed.is_none() {
+        let toggled = k.pause && prescribed.is_none() && !k.unfocused;
+        if toggled {
             paused = !paused;
+            pending = AdventureInput::default();
+            pause_message = if saved_tick == Some(a.tick()) {
+                "SAVED".into()
+            } else if slot.is_some() {
+                format!("{save_key} / Y SAVE")
+            } else {
+                "NO PROGRESS SLOT".into()
+            };
             let host = match copy.as_mut() {
                 Some(w) => w,
                 None => g.window()?,
@@ -756,7 +769,41 @@ pub fn play(args: &[String]) -> Result<(), String> {
         }
         if paused || (k.unfocused && prescribed.is_none()) {
             pending = AdventureInput::default();
-            std::thread::sleep(Duration::from_millis(8));
+            if paused && !k.unfocused {
+                if k.interact && !toggled {
+                    if let Some(slot) = &mut slot {
+                        if saved_tick != Some(a.tick()) {
+                            pause_message = match slot.publish(&a) {
+                                Ok(id) => {
+                                    saved_tick = Some(a.tick());
+                                    format!("SAVED GENERATION {id}")
+                                }
+                                Err(e) => {
+                                    eprintln!("Save failed: {e}");
+                                    format!("SAVE FAILED | {save_key} / Y RETRY")
+                                }
+                            };
+                        }
+                    }
+                }
+                let state = a.view();
+                let mut view = scene_options(&a, &profile, reduced)?;
+                view.prompt = Some(format!(
+                    "PAUSED | {pause_message} | {pause_key} / START RESUME"
+                ));
+                if let Some(w) = copy.as_mut() {
+                    let cap = g.render_area(&view, &state.area, reduced)?;
+                    cap.require(&view.tag)?;
+                    w.show(&cap)?;
+                } else {
+                    g.present_area(&view, &state.area, reduced, None)?;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(if paused { 50 } else { 8 }));
+            last = Instant::now();
+            continue;
+        }
+        if toggled {
             last = Instant::now();
             continue;
         }
@@ -785,7 +832,13 @@ pub fn play(args: &[String]) -> Result<(), String> {
             pending.retry |= k.retry;
             pending.unfocused = false;
         }
-        let steps = clock.advance(dt);
+        // Do not charge shader compilation or the first swap to gameplay.
+        // Present the initial state before starting the simulation clock.
+        let steps = if previous.is_none() {
+            0
+        } else {
+            clock.advance(dt)
+        };
         if steps == 0 && !uncapped && previous.is_some() {
             std::thread::sleep(clock.remaining().min(Duration::from_millis(2)));
             continue;
@@ -929,6 +982,9 @@ pub fn play(args: &[String]) -> Result<(), String> {
             )
             .map_err(|e| e.to_string())?;
         }
+        if previous.is_none() {
+            last = now;
+        }
         previous = Some(now);
         if limit == Some(s.tick) {
             break;
@@ -940,7 +996,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
     if let Some(f) = &mut trace {
         f.flush().map_err(|e| e.to_string())?;
     }
-    if let Some(slot) = &mut slot {
+    if let Some(slot) = slot.as_mut().filter(|_| saved_tick != Some(a.tick())) {
         let generation = slot.publish(&a)?;
         println!("Saved progress generation {generation}");
     }

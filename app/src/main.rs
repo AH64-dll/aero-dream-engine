@@ -31,7 +31,14 @@ fn run() -> Result<(), String> {
             "demo"
         });
     if matches!(mode, "--help" | "help" | "-h") {
-        println!("Aero Dream | standalone test game\n  aero-dream adventure [--settings JSON] [--slot DIR [--recover N]] [--size WIDTHxHEIGHT] [--present auto|direct|copy] [--vsync] [--uncapped] [--trace NEW.csv] [--save NEW] [--load FILE] [--record NEW.csv] [--replay CSV --stop TICK] [--reduced-motion]\n  aero-dream adventure-demo [--input CSV] [--render --out NEWDIR] [--reduced-motion] [--load FILE] [--until TICK] [--save NEW]\n  aero-dream play [--record NEW.tsv | --replay TSV] [--stop TICK]  (calibration lobby, graphical build)\n  aero-dream demo [--input TSV] [--ticks N] [--save NEW] [--load FILE] [--trace NEW] [--capture NEW.ppm --at TICK]\n  aero-dream inspect  (startup graph and content count)\n  aero-dream import-standalone-v2 OLD_RAW.json NEW_SAVE.json  (supported standalone v2 saves only)");
+        println!("Aero Dream | standalone test game\n  aero-dream slot-history DIR\n  aero-dream adventure [--settings JSON] [--slot DIR [--recover N]] [--size WIDTHxHEIGHT] [--present auto|direct|copy] [--vsync] [--uncapped] [--trace NEW.csv] [--save NEW] [--load FILE] [--record NEW.csv] [--replay CSV --stop TICK] [--reduced-motion]\n  aero-dream adventure-demo [--input CSV] [--render --out NEWDIR] [--reduced-motion] [--load FILE] [--until TICK] [--save NEW]\n  aero-dream play [--record NEW.tsv | --replay TSV] [--stop TICK]  (calibration lobby, graphical build)\n  aero-dream demo [--input TSV] [--ticks N] [--save NEW] [--load FILE] [--trace NEW] [--capture NEW.ppm --at TICK]\n  aero-dream inspect  (startup graph and content count)\n  aero-dream import-standalone-v2 OLD_RAW.json NEW_SAVE.json  (supported standalone v2 saves only)");
+        return Ok(());
+    }
+    if mode == "slot-history" {
+        if a.len() != 2 {
+            return Err("usage: slot-history DIR".into());
+        }
+        println!("{}", json!(aero_app::slots::history(Path::new(&a[1]))?));
         return Ok(());
     }
     if mode == "import-standalone-v2" {

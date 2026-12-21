@@ -34,8 +34,8 @@ fn decode(bytes: &[u8], id: u64) -> Result<Adventure> {
 fn path(dir: &Path, n: u64) -> PathBuf {
     dir.join(format!("progress-{n:020}.json"))
 }
-fn head(dir: &Path) -> Result<u64> {
-    let mut top = 0;
+fn generations(dir: &Path) -> Result<Vec<u64>> {
+    let mut ids = Vec::new();
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let name = entry.map_err(|e| e.to_string())?.file_name();
         let name = name.to_string_lossy();
@@ -47,10 +47,36 @@ fn head(dir: &Path) -> Result<u64> {
             if value == 0 || format!("{value:020}") != n {
                 return Err("invalid generation".into());
             }
-            top = top.max(value)
+            ids.push(value)
         }
     }
-    Ok(top)
+    Ok(ids)
+}
+fn head(dir: &Path) -> Result<u64> {
+    Ok(generations(dir)?.into_iter().max().unwrap_or(0))
+}
+const MAX_PROGRESS: u64 = 32768;
+fn load(dir: &Path, id: u64) -> Result<Adventure> {
+    let p = path(dir, id);
+    if p.is_symlink() {
+        return Err("unexpected slot link".into());
+    }
+    decode(&read_capped(&p, MAX_PROGRESS)?, id)
+}
+/// Inspect without opening a writer or falling back to another generation.
+pub fn history(dir: &Path) -> Result<Vec<Value>> {
+    let mut ids = generations(dir)?;
+    ids.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(ids
+        .into_iter()
+        .map(|id| match load(dir, id) {
+            Ok(world) => {
+                let v = world.view();
+                json!({"generation":id,"tick":v.tick,"area":v.area,"hp":v.hp,"stamps":v.stamps})
+            }
+            Err(error) => json!({"generation":id,"error":error}),
+        })
+        .collect())
 }
 pub struct Slot {
     dir: PathBuf,
@@ -69,11 +95,7 @@ impl Slot {
         let a = if chosen == 0 {
             Adventure::new()
         } else {
-            let p = path(&dir, chosen);
-            if p.is_symlink() {
-                return Err("unexpected slot link".into());
-            }
-            decode(&read_capped(&p,32_768)?,chosen).map_err(|e|format!("{e} at generation {chosen}. Use --recover N to explicitly select a prior generation."))?
+            load(&dir, chosen).map_err(|e| format!("{e} at generation {chosen}. Check slot-history DIR and use --recover N to select a prior generation."))?
         };
         Ok((Self { dir, generation }, a))
     }
@@ -88,7 +110,7 @@ impl Slot {
         let world = a.checkpoint();
         let bytes=serde_json::to_vec(&json!({"format":SCHEMA,"generation":n,"layout":content(),
             "state":std::str::from_utf8(&world).map_err(|_|"invalid state")?,"sha256":sha256(&world)})).map_err(|e|e.to_string())?;
-        if decode(&bytes, n)?.checkpoint() != world {
+        if bytes.len() as u64 > MAX_PROGRESS || decode(&bytes, n)?.checkpoint() != world {
             return Err("progress verification failed".into());
         }
         write_save_new(&path(&self.dir, n), &bytes)?;
@@ -120,6 +142,12 @@ fn stale_writer_torn_write_and_explicit_recovery() {
     assert_eq!(a.publish(&world), Ok(2));
     assert_eq!(Slot::open(&dir, None).unwrap().1.view().stamps, 1);
     fs::write(path(&dir, 2), b"{").unwrap();
+    assert!(Slot::open(&dir, None).is_err());
+    let rows = history(&dir).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["generation"], 2);
+    assert!(rows[0]["error"].is_string());
+    assert_eq!(rows[1]["tick"], 660);
     assert!(Slot::open(&dir, None).is_err());
     let (mut c, mut recovered) = Slot::open(&dir, Some(1)).unwrap();
     for m in &moves[660..] {
