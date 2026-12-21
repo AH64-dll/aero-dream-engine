@@ -955,3 +955,304 @@ pub fn adventure_feedback(
         }
     }
 }
+
+/// Stage 2 room-specific visual indicators derived strictly from read-only state.
+/// Never alters physics, collision, or quest progress.
+pub fn decorate_room_state(v: &mut SceneView, area: &str, state: &RoomVisualState, reduced: bool) {
+    let mint = [132, 248, 212];
+    let dim = [78, 72, 108];
+    let amber = [249, 182, 97];
+    let coral = [246, 134, 84];
+    let cream = [232, 226, 189];
+    let flash = if reduced {
+        0.45
+    } else {
+        f32::from(state.flash_intensity.min(100)) / 100.
+    };
+    let pulse = if reduced {
+        0.
+    } else {
+        ((v.tag.tick % 60) as f32 / 60. * std::f32::consts::TAU).sin()
+    };
+    match area {
+        "deep-end" => {
+            // Progressive jetty flow beacons guide back toward the drain as valves turn.
+            for i in 0..3u8 {
+                let lit = state.valves_turned > i;
+                let z = -1.6 - f32::from(i) * 1.45;
+                for x in [-0.72, 0.72] {
+                    orb(
+                        v,
+                        format!("flow.{i}.{}", if x < 0. { "l" } else { "r" }),
+                        [x, 0.09, z],
+                        [0.10, 0.07, 0.10],
+                        if lit { mint } else { [70, 118, 126] },
+                        if lit { Material::Glow } else { Material::Matte },
+                    );
+                }
+            }
+            if state.valves_turned >= 3 {
+                let mut ring = Shape::cube(
+                    "drain.ready",
+                    [0., 1.1, -5.32],
+                    [1.62, 1.62, 0.09],
+                    mint,
+                    Material::Glow,
+                );
+                ring.mesh = MeshKind::Ring;
+                v.shapes.push(ring);
+            }
+        }
+        "dream-lab" => {
+            if state.desk_scattered {
+                let mut zone = Shape::cube(
+                    "desk.footprint",
+                    [0., 0.035, -2.2],
+                    [1.45, 1.05, 0.05],
+                    [110, 232, 224],
+                    Material::Glow,
+                );
+                zone.mesh = MeshKind::Ring;
+                let c = std::f32::consts::FRAC_1_SQRT_2;
+                zone.rotation = [c, 0., 0., c];
+                v.shapes.push(zone);
+            }
+            if state.flip_pending {
+                let shade = if flash > 0.25 { amber } else { [170, 148, 118] };
+                let lift = 1.65 + pulse * 0.14 * flash;
+                for (i, (x, z)) in [(-2.6, -1.8), (2.6, -1.8), (-2.6, -4.2), (2.6, -4.2)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    lean(
+                        v,
+                        format!("grav.warn.{i}"),
+                        [x, lift, z],
+                        [0.22, 0.56, 0.08],
+                        shade,
+                        if i % 2 == 0 { 0.42 } else { -0.42 },
+                        Material::Glow,
+                    );
+                }
+            }
+        }
+        "neighborhood" => {
+            // Street landmarks: benches and porch posts outside solid paths.
+            for (i, x) in [-3.4, 3.4].into_iter().enumerate() {
+                put(
+                    v,
+                    format!("bench.{i}"),
+                    [x, 0.26, -2.65],
+                    [0.34, 0.10, 0.92],
+                    [118, 92, 74],
+                    Material::Matte,
+                );
+                put(
+                    v,
+                    format!("bench.leg.{i}"),
+                    [x, 0.12, -2.65],
+                    [0.26, 0.22, 0.72],
+                    [62, 76, 88],
+                    Material::Metal,
+                );
+            }
+            // Six-memory lantern pips mounted on a dark overhead rail near the street horizon.
+            put(
+                v,
+                "mem.rail".into(),
+                [0., 2.75, -5.6],
+                [2.8, 0.035, 0.035],
+                [52, 62, 78],
+                Material::Metal,
+            );
+            for i in 0..6u8 {
+                let collected = state.memories_collected > i;
+                orb(
+                    v,
+                    format!("mem.pip.{i}"),
+                    [-1.25 + f32::from(i) * 0.50, 2.75, -5.6],
+                    [0.11, 0.11, 0.11],
+                    if collected { amber } else { dim },
+                    if collected {
+                        Material::Glow
+                    } else {
+                        Material::Matte
+                    },
+                );
+            }
+        }
+        "lullaby" => {
+            // Five-toy regather/opening progress beads along the front edge of the stage.
+            for i in 0..5u8 {
+                let tuned = state.toy_mask & (1 << i) != 0;
+                let x = -1.6 + f32::from(i) * 0.8;
+                orb(
+                    v,
+                    format!("stage.pip.{i}"),
+                    [x, 0.06, -1.86],
+                    [0.12, 0.08, 0.12],
+                    if tuned { mint } else { dim },
+                    if tuned {
+                        Material::Glow
+                    } else {
+                        Material::Matte
+                    },
+                );
+            }
+        }
+        "arcade" => {
+            let colors = [[44, 202, 106], [71, 152, 255], [255, 158, 79]];
+            put(
+                v,
+                "arcade.pip.bar".into(),
+                [0., 2.45, -5.0],
+                [2.1, 0.035, 0.035],
+                [58, 72, 92],
+                Material::Metal,
+            );
+            for i in 0..3u8 {
+                let lit = state.arcade_progress > i;
+                orb(
+                    v,
+                    format!("arcade.pip.{i}"),
+                    [-0.8 + f32::from(i) * 0.8, 2.45, -5.0],
+                    [0.15, 0.15, 0.15],
+                    if lit { colors[i as usize] } else { dim },
+                    if lit { Material::Glow } else { Material::Matte },
+                );
+            }
+            if state.stamp_earned {
+                let mut ring = Shape::cube(
+                    "return.ready",
+                    [1.5, 0.95, -5.0],
+                    [1.48, 2.02, 0.10],
+                    mint,
+                    Material::Glow,
+                );
+                ring.mesh = MeshKind::Ring;
+                v.shapes.push(ring);
+            }
+        }
+        "broken-sky" => {
+            if state.stamp_earned {
+                let mut halo = Shape::cube(
+                    "dress.horizon.halo",
+                    [0., 1.2, -5.42],
+                    [1.72, 2.38, 0.08],
+                    if flash > 0.3 { cream } else { coral },
+                    Material::Glow,
+                );
+                halo.mesh = MeshKind::Ring;
+                v.shapes.push(halo);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// First-person rig for Scientist (tuning fork) and Ren (sword with hitstop),
+/// projected strictly from the active camera basis.
+pub fn adventure_feedback_ex(
+    v: &mut SceneView,
+    area: &str,
+    ren: bool,
+    phase: (Option<u16>, Option<u16>, bool),
+    reduced: bool,
+    state: &RoomVisualState,
+) {
+    let (swing_age, gather_remaining, reward) = phase;
+    let effective_swing = if state.hitstop_active {
+        Some(7)
+    } else {
+        swing_age
+    };
+    adventure_feedback(
+        v,
+        area,
+        ren,
+        effective_swing,
+        gather_remaining,
+        reward,
+        reduced,
+    );
+    if !ren
+        && matches!(
+            area,
+            "deep-end" | "dream-lab" | "neighborhood" | "lullaby" | "arcade"
+        )
+    {
+        let eye = v.camera.eye;
+        let dx = v.camera.target[0] - eye[0];
+        let dz = v.camera.target[2] - eye[2];
+        let l = (dx * dx + dz * dz).sqrt().max(0.001);
+        let f = [dx / l, dz / l];
+        let r = [-f[1], f[0]];
+        let bob = if reduced {
+            0.
+        } else {
+            state.stride_phase.sin() * 0.018
+        };
+        let tune_pulse = if reduced {
+            0.
+        } else {
+            state
+                .tune_age
+                .map_or(0., |a| ((12u16.saturating_sub(a)) as f32 / 12.) * 0.07)
+        };
+        let yaw = (-f[0]).atan2(-f[1]);
+        let (sy, cy) = (yaw / 2.).sin_cos();
+        let mut fork =
+            |id: &str, u: f32, y: f32, z: f32, size: [f32; 3], c: [u8; 3], mat: Material| {
+                let p = [
+                    eye[0] + r[0] * u + f[0] * z,
+                    eye[1] + y + bob + tune_pulse * 0.5,
+                    eye[2] + r[1] * u + f[1] * z,
+                ];
+                let mut s = Shape::cube(&format!("rig.sci.{id}"), p, size, c, mat);
+                s.mesh = MeshKind::Bevel;
+                s.rotation = [0., sy, 0., cy];
+                v.shapes.push(s);
+            };
+        let glow = if state.tune_age.is_some() {
+            [144, 255, 224]
+        } else {
+            [128, 206, 228]
+        };
+        fork(
+            "stem",
+            0.46,
+            -0.38,
+            0.54 + tune_pulse,
+            [0.032, 0.16, 0.032],
+            [86, 108, 128],
+            Material::Metal,
+        );
+        fork(
+            "base",
+            0.46,
+            -0.29,
+            0.54 + tune_pulse,
+            [0.11, 0.028, 0.032],
+            [224, 190, 120],
+            Material::Metal,
+        );
+        fork(
+            "tine-l",
+            0.42,
+            -0.21,
+            0.54 + tune_pulse,
+            [0.022, 0.15, 0.022],
+            glow,
+            Material::Glow,
+        );
+        fork(
+            "tine-r",
+            0.50,
+            -0.21,
+            0.54 + tune_pulse,
+            [0.022, 0.15, 0.022],
+            glow,
+            Material::Glow,
+        );
+    }
+}

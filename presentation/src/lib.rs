@@ -84,6 +84,108 @@ impl Shape {
         }
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LightingMood {
+    BrightAero,
+    WornLab,
+    Dreamlike,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct LightingPreset {
+    pub mood: LightingMood,
+    pub ambient_intensity: f32,
+    pub ambient_color: [u8; 3],
+    pub sun_intensity: f32,
+    pub sun_color: [u8; 3],
+    pub sun_dir: [f32; 3],
+    pub rim_intensity: f32,
+    pub rim_color: [u8; 3],
+    pub rim_dir: [f32; 3],
+}
+pub fn lighting_for_zone(zone: i32) -> LightingPreset {
+    match zone {
+        0 => LightingPreset {
+            mood: LightingMood::BrightAero,
+            ambient_intensity: 0.72,
+            ambient_color: [222, 245, 242],
+            sun_intensity: 2.15,
+            sun_color: [255, 250, 232],
+            sun_dir: [-0.52, -1.0, -0.68],
+            rim_intensity: 0.65,
+            rim_color: [118, 224, 218],
+            rim_dir: [0.6, -0.35, 0.72],
+        },
+        1 => LightingPreset {
+            mood: LightingMood::WornLab,
+            ambient_intensity: 0.58,
+            ambient_color: [208, 212, 235],
+            sun_intensity: 1.75,
+            sun_color: [242, 232, 248],
+            sun_dir: [-0.45, -1.0, -0.55],
+            rim_intensity: 0.75,
+            rim_color: [128, 231, 198],
+            rim_dir: [0.7, -0.4, 0.58],
+        },
+        2 => LightingPreset {
+            mood: LightingMood::BrightAero,
+            ambient_intensity: 0.66,
+            ambient_color: [232, 224, 236],
+            sun_intensity: 2.0,
+            sun_color: [255, 224, 184],
+            sun_dir: [-0.62, -0.82, -0.62],
+            rim_intensity: 0.52,
+            rim_color: [176, 186, 238],
+            rim_dir: [0.55, -0.25, 0.8],
+        },
+        3 => LightingPreset {
+            mood: LightingMood::Dreamlike,
+            ambient_intensity: 0.64,
+            ambient_color: [226, 206, 238],
+            sun_intensity: 1.9,
+            sun_color: [255, 220, 235],
+            sun_dir: [-0.48, -1.0, -0.68],
+            rim_intensity: 0.72,
+            rim_color: [148, 242, 216],
+            rim_dir: [0.62, -0.3, 0.65],
+        },
+        4 => LightingPreset {
+            mood: LightingMood::WornLab,
+            ambient_intensity: 0.52,
+            ambient_color: [190, 210, 232],
+            sun_intensity: 1.85,
+            sun_color: [226, 242, 255],
+            sun_dir: [-0.5, -1.0, -0.7],
+            rim_intensity: 0.88,
+            rim_color: [244, 152, 192],
+            rim_dir: [0.65, -0.32, 0.68],
+        },
+        _ => LightingPreset {
+            mood: LightingMood::Dreamlike,
+            ambient_intensity: 0.62,
+            ambient_color: [228, 212, 224],
+            sun_intensity: 2.05,
+            sun_color: [255, 228, 198],
+            sun_dir: [-0.58, -0.88, -0.66],
+            rim_intensity: 0.62,
+            rim_color: [164, 198, 232],
+            rim_dir: [0.58, -0.3, 0.75],
+        },
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoomVisualState {
+    pub valves_turned: u8,
+    pub memories_collected: u8,
+    pub toy_mask: u8,
+    pub arcade_progress: u8,
+    pub flip_pending: bool,
+    pub desk_scattered: bool,
+    pub stamp_earned: bool,
+    pub stride_phase: f32,
+    pub tune_age: Option<u16>,
+    pub hitstop_active: bool,
+    pub flash_intensity: u8,
+}
 #[derive(Clone, Debug)]
 pub struct PlayerCamera {
     pub eye: [f32; 3],
@@ -276,4 +378,7 @@ mod chapters;
 pub use chapters::decorate_adventure;
 
 pub use chapters::adventure_feedback;
-pub use chapters::{add_scatter, add_scatter_with_motion, apply_chair_roughness};
+pub use chapters::{
+    add_scatter, add_scatter_with_motion, adventure_feedback_ex, apply_chair_roughness,
+    decorate_room_state,
+};

@@ -42,7 +42,17 @@ void main(){
       color=mix(color,sky(d),smoothstep(30.,95.,t));ray=dot(d,ahead)*t;
     }else if(liquid && eye.y<plane){
       float caustic=pow(.5+.5*sin(d.x*19.+seconds)*sin(d.z*17.-seconds*.62),8.);
-      color=mix(vec3(.018,.18,.25),vec3(.10,.65,.63),clamp(d.y+.38,0.,1.))+caustic*.07;
+      float caustic2=pow(.5+.5*cos(d.x*13.-seconds*.7)*sin((d.z+d.x)*15.+seconds*.45),10.);
+      float depth=clamp(1.-(eye.y-(-2.4))*0.28,0.2,1.);
+      color=mix(vec3(.014,.14,.22),vec3(.09,.62,.62),clamp(d.y+.42,0.,1.))*depth+(caustic*.08+caustic2*.04);
+      if(d.y>.08){
+        float snell=smoothstep(.08,.55,d.y);
+        color=mix(color,vec3(.42,.88,.84),snell*.32);
+      }
+    }else if(zone==5 && d.y<0.){
+      float mist=exp(-max(0.,-d.y)*11.);
+      float band=0.5+0.5*sin(d.x*6.+seconds*.15);
+      color=mix(vec3(.06,.10,.19),mix(sky(vec3(d.x,0.,d.z)),vec3(.88,.66,.58),.22+band*.08),mist);
     }else if(d.y<0.){
       color=mix(sky(vec3(d.x,0.,d.z)),vec3(.045,.105,.15),smoothstep(.01,.40,-d.y));
     }

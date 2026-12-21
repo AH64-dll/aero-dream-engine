@@ -277,14 +277,27 @@ pub fn scene_options(
         v.prompt = Some(hints.join(" | "));
     }
     let (swing, gather, reward) = a.presentation_phase();
-    adventure_feedback(
+    let visual_state = RoomVisualState {
+        valves_turned: a.turned_valve_count() as u8,
+        memories_collected: a.collected_memories().len() as u8,
+        toy_mask: s.toy_mask,
+        arcade_progress: a.arcade_progress(),
+        flip_pending: a.flip_pending(),
+        desk_scattered: a.desk_scattered(),
+        stamp_earned: s.stamps > 0,
+        stride_phase: (s.x_mm as f32 + s.z_mm as f32) * 0.008,
+        tune_age: None,
+        hitstop_active: false,
+        flash_intensity: 100,
+    };
+    decorate_room_state(&mut v, &s.area, &visual_state, reduced_motion);
+    adventure_feedback_ex(
         &mut v,
         &s.area,
         s.actor == "Ren",
-        swing,
-        gather,
-        reward,
+        (swing, gather, reward),
         reduced_motion,
+        &visual_state,
     );
     for d in profile.decor(&s.area) {
         v.shapes
@@ -881,6 +894,9 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
         None
     };
     let mut mix = LiveMix::new();
+    let mut dialogue_mix = LiveMix::new();
+    let mut crossfader = aero_presentation::sound::AmbienceCrossfader::default();
+    let mut last_hitstop_tick: Option<u64> = None;
     let mut sink = match Playback::new() {
         Ok(device) => Some(device),
         Err(e) => {
@@ -1178,6 +1194,16 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
             camera_rig.tick_shake();
             camera_rig.observe_events(&e, reduced, settings.flash_intensity);
             for ev in &e {
+                if matches!(ev.kind.as_str(), "retry" | "enter") {
+                    mix.clear();
+                    dialogue_mix.clear();
+                    if ev.kind == "retry" {
+                        crossfader.reset();
+                    }
+                }
+                if ev.kind == "hit" {
+                    last_hitstop_tick = Some(ev.tick);
+                }
                 let (timbre, gain, ticks) = match ev.kind.as_str() {
                     "warn" => (Timbre::Warning, 0.17, ev.value.clamp(1, 20) as u32),
                     "hit" | "hurt" => (Timbre::Impact, 0.18, 9),
@@ -1192,9 +1218,25 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
                         "guard" | "hurt" | "warn" | "closed" | "regather" | "hit" | "miss"
                     )
                 {
-                    caption = Some((ev.tick + 90, format!("{} {}", ev.kind, ev.subject)));
+                    let label = if ev.kind == "memory" {
+                        format!(
+                            "MEMORY: {}",
+                            ev.subject
+                                .strip_suffix("-memory")
+                                .unwrap_or(&ev.subject)
+                                .to_uppercase()
+                        )
+                    } else {
+                        format!("{} {}", ev.kind, ev.subject)
+                    };
+                    caption = Some((ev.tick + 90, label));
                 }
-                mix.emit(
+                let target_mix = if ev.kind == "memory" {
+                    &mut dialogue_mix
+                } else {
+                    &mut mix
+                };
+                target_mix.emit(
                     &format!("{}-{}", ev.tick, ev.ordinal),
                     ev.tick,
                     timbre,
@@ -1203,15 +1245,29 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
                 )?;
             }
             let mut block = mix.block(v.tick, 1)?.volume(settings.effects);
-            if v.area == "deep-end" {
-                block.add(
-                    &aero_presentation::sound::water_loop(v.tick, 1, v.submerged)?
-                        .volume(settings.ambience),
-                )?;
+            block.add(&dialogue_mix.block(v.tick, 1)?.volume(settings.dialogue))?;
+            let room_amb = match v.area.as_str() {
+                "deep-end" => aero_presentation::sound::water_loop(v.tick, 1, v.submerged)?,
+                "dream-lab" => {
+                    aero_presentation::sound::dream_lab_loop(v.tick, 1, a.desk_scattered())?
+                }
+                "broken-sky" => aero_presentation::sound::broken_sky_loop(v.tick, 1)?,
+                _ => aero_presentation::sound::mix(v.tick, 1, &[])?,
             }
+            .volume(settings.ambience);
+            block.add(&crossfader.apply(&v.area, room_amb))?;
+            let room_music = match v.area.as_str() {
+                "lullaby" => {
+                    aero_presentation::sound::lullaby_music_loop(v.tick, 1, v.verse, v.open)?
+                }
+                "arcade" => aero_presentation::sound::arcade_loop(v.tick, 1, a.arcade_progress())?,
+                _ => aero_presentation::sound::mix(v.tick, 1, &[])?,
+            }
+            .volume(settings.music);
+            block.add(&room_music)?;
             if v.tv_hum_millidb.is_some() {
                 let hum = aero_presentation::sound::tv_loop(v.tick, 1, v.tv_hum_millidb)?;
-                block.add(&hum.volume(settings.ambience))?;
+                block.add(&hum.volume(settings.dialogue))?;
             }
             if let Some(dev) = &sink {
                 if let Err(e) = dev.queue(&block) {
@@ -1223,6 +1279,31 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
         let simulated = Instant::now();
         let s = a.view();
         let mut view = scene_options(&a, &profile, reduced)?;
+        let hitstop_active =
+            !reduced && last_hitstop_tick.is_some_and(|t| s.tick >= t && s.tick < t + 3);
+        if hitstop_active {
+            // Brief presentation-only sword freeze on landed hit without changing simulation.
+            view.shapes.retain(|sh| !sh.id.starts_with("rig.ren."));
+            let (swing, gather, reward) = a.presentation_phase();
+            let hs = aero_presentation::RoomVisualState {
+                hitstop_active: true,
+                flash_intensity: settings.flash_intensity,
+                ..Default::default()
+            };
+            aero_presentation::adventure_feedback_ex(
+                &mut view,
+                &s.area,
+                s.actor == "Ren",
+                (swing, gather, reward),
+                reduced,
+                &hs,
+            );
+        }
+        if a.flip_pending() {
+            if let Some(p) = view.prompt.as_mut() {
+                *p = format!("GRAVITY SHIFT | {p}");
+            }
+        }
         let active_objects = a.objects();
         view.camera = camera_rig.update(
             &view.camera,

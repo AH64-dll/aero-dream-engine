@@ -535,9 +535,47 @@ impl OfflineRenderer {
             0.04,
             120.,
         );
-        let sun = td::DirectionalLight::new(ctx, 2., td::Srgba::WHITE, td::vec3(-0.55, -1., -0.7));
-        let amb = td::AmbientLight::new(ctx, 0.65, td::Srgba::WHITE);
-        let lights: [&dyn td::Light; 2] = [&amb, &sun];
+        let preset = zone.map(|(z, _)| lighting_for_zone(z));
+        let amb = match preset {
+            Some(p) => td::AmbientLight::new(
+                ctx,
+                p.ambient_intensity,
+                td::Srgba::new(
+                    p.ambient_color[0],
+                    p.ambient_color[1],
+                    p.ambient_color[2],
+                    255,
+                ),
+            ),
+            None => td::AmbientLight::new(ctx, 0.65, td::Srgba::WHITE),
+        };
+        let sun = match preset {
+            Some(p) => td::DirectionalLight::new(
+                ctx,
+                p.sun_intensity,
+                td::Srgba::new(p.sun_color[0], p.sun_color[1], p.sun_color[2], 255),
+                vec(p.sun_dir),
+            ),
+            None => {
+                td::DirectionalLight::new(ctx, 2., td::Srgba::WHITE, td::vec3(-0.55, -1., -0.7))
+            }
+        };
+        let rim = preset.map(|p| {
+            td::DirectionalLight::new(
+                ctx,
+                p.rim_intensity,
+                td::Srgba::new(p.rim_color[0], p.rim_color[1], p.rim_color[2], 255),
+                vec(p.rim_dir),
+            )
+        });
+        let two_lights: [&dyn td::Light; 2] = [&amb, &sun];
+        let three_lights: [&dyn td::Light; 3];
+        let lights: &[&dyn td::Light] = if let Some(ref r) = rim {
+            three_lights = [&amb, &sun, r];
+            &three_lights
+        } else {
+            &two_lights
+        };
         let rt = td::RenderTarget::screen(ctx, w, h);
         #[cfg(feature = "profiling")]
         if let Some(q) = self.timestamps {
@@ -621,7 +659,7 @@ impl OfflineRenderer {
                     s.size[2] * 0.5,
                 );
             m.set_transformation(tr);
-            rt.render(&cam, [&*m], &lights);
+            rt.render(&cam, [&*m], lights);
         }
         #[cfg(feature = "profiling")]
         if let Some(q) = self.timestamps {

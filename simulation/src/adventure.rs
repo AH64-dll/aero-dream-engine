@@ -419,6 +419,25 @@ impl Adventure {
         self.drain_target = id.into();
         Ok(())
     }
+    /// Read-only room state queries for presentation cues. Never mutate simulation state.
+    pub fn turned_valve_count(&self) -> usize {
+        self.valves.len()
+    }
+    pub fn turned_valves(&self) -> &BTreeSet<String> {
+        &self.valves
+    }
+    pub fn collected_memories(&self) -> &BTreeSet<String> {
+        &self.memories
+    }
+    pub fn arcade_progress(&self) -> u8 {
+        self.progress
+    }
+    pub fn flip_pending(&self) -> bool {
+        self.flip_due.is_some()
+    }
+    pub fn desk_scattered(&self) -> bool {
+        self.desk_due.is_some()
+    }
     /// Read-only presentation lanes: actual swing age, pending gravity-gather and stamp.
     pub fn presentation_phase(&self) -> (Option<u16>, Option<u16>, bool) {
         (
