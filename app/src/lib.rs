@@ -79,6 +79,7 @@ pub fn session_identity() -> &'static str {
 }
 
 pub mod adventure;
+pub mod camera;
 pub mod persistence;
 
 /// Identity of the exact authored action and clip records, plus their active revision.

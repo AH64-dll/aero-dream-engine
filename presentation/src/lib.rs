@@ -89,6 +89,17 @@ pub struct PlayerCamera {
     pub eye: [f32; 3],
     pub target: [f32; 3],
     pub fov_deg: f32,
+    pub up: [f32; 3],
+}
+impl PlayerCamera {
+    pub fn new(eye: [f32; 3], target: [f32; 3], fov_deg: f32) -> Self {
+        Self {
+            eye,
+            target,
+            fov_deg,
+            up: [0., 1., 0.],
+        }
+    }
 }
 #[derive(Clone, Debug)]
 pub struct SceneView {
@@ -107,9 +118,15 @@ impl SceneView {
             c.target[1] - c.eye[1],
             c.target[2] - c.eye[2],
         ];
-        if c.eye.iter().chain(&c.target).any(|x| !x.is_finite())
+        let up_len2: f32 = c.up.iter().map(|x| x * x).sum();
+        if c.eye
+            .iter()
+            .chain(&c.target)
+            .chain(&c.up)
+            .any(|x| !x.is_finite())
             || !(15.0..=120.0).contains(&c.fov_deg)
             || v[0] * v[0] + v[2] * v[2] < 1e-8
+            || !(0.25..=4.0).contains(&up_len2)
         {
             return Err("K4 invalid/degenerate camera".into());
         }

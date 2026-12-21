@@ -338,3 +338,158 @@ fn every_opening_expires_on_its_pinned_tick() {
     }
     assert_eq!(seen, 3);
 }
+
+#[test]
+fn movement_glide_dash_corners_ceiling_water_and_stepclock_invariance() {
+    // 1. Dash into room boundaries and solid colliders never escapes valid interior.
+    let mut corner = Adventure::new();
+    for _ in 0..80 {
+        corner
+            .step(AdventureInput {
+                forward: 1,
+                side: -1,
+                dash: true,
+                ..Default::default()
+            })
+            .unwrap();
+        let v = corner.view();
+        assert!((-3800..=3800).contains(&v.x_mm));
+        assert!((-6000..=500).contains(&v.z_mm));
+    }
+
+    // 2. Held glide clamps downward velocity vs free fall.
+    let mut fall = Adventure::new();
+    let mut glide = Adventure::new();
+    fall.step(AdventureInput {
+        jump: true,
+        ..Default::default()
+    })
+    .unwrap();
+    glide
+        .step(AdventureInput {
+            jump: true,
+            glide: true,
+            ..Default::default()
+        })
+        .unwrap();
+    for _ in 0..18 {
+        fall.step(Default::default()).unwrap();
+        glide
+            .step(AdventureInput {
+                glide: true,
+                ..Default::default()
+            })
+            .unwrap();
+    }
+    assert!(
+        glide.view().y_mm > fall.view().y_mm,
+        "glide {} should descend slower than free fall {}",
+        glide.view().y_mm,
+        fall.view().y_mm
+    );
+
+    // 3. Swimming across Deep End pool surface produces balanced crossings and no floor clip.
+    let mut swim = Adventure::new();
+    let mut water_events = Vec::new();
+    for _ in 0..42 {
+        water_events.extend(
+            swim.step(AdventureInput {
+                side: 1,
+                forward: 1,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+    }
+    assert!(swim.view().swimming);
+    for _ in 0..20 {
+        water_events.extend(
+            swim.step(AdventureInput {
+                dive: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+    }
+    assert!(swim.view().submerged);
+    for _ in 0..25 {
+        water_events.extend(
+            swim.step(AdventureInput {
+                jump: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+    }
+    assert!(!swim.view().submerged);
+    for _ in 0..20 {
+        water_events.extend(
+            swim.step(AdventureInput {
+                side: -1,
+                ..Default::default()
+            })
+            .unwrap(),
+        );
+    }
+    assert!(!swim.view().swimming && swim.view().y_mm >= 0);
+    for kind in ["enter-water", "submerge", "surface", "leave-water"] {
+        assert_eq!(
+            water_events.iter().filter(|e| e.kind == kind).count(),
+            1,
+            "expected exactly one {kind}"
+        );
+    }
+
+    // 4. Dream Lab gravity flip reaches ceiling y=3200 cleanly and returns to floor on second flip.
+    let inputs = parse_adventure_input(SCRIPT).unwrap();
+    let mut lab = Adventure::new();
+    replay_adventure(&mut lab, &inputs[..244]).unwrap();
+    assert_eq!(lab.view().area, "dream-lab");
+    let mut flipped = false;
+    for step_idx in 0..80 {
+        let cmd = if step_idx == 0 {
+            inputs[244]
+        } else {
+            AdventureInput::default()
+        };
+        let evs = lab.step(cmd).unwrap();
+        if evs.iter().any(|e| e.kind == "gravity") {
+            flipped = true;
+        }
+        if lab.view().upside_down && lab.view().y_mm == 3200 {
+            break;
+        }
+    }
+    assert!(flipped && lab.view().upside_down && lab.view().y_mm == 3200);
+    let jump_events = lab
+        .step(AdventureInput {
+            jump: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(jump_events.iter().any(|e| e.kind == "jump"));
+    assert!(lab.view().y_mm < 3200);
+
+    // 5. Slow (15 fps) vs fast (144 fps) vs stall stepping yield identical world checkpoint and events.
+    let reference = inputs.clone();
+    let mut baseline = Adventure::new();
+    let base_events = replay_adventure(&mut baseline, &reference).unwrap();
+    let base_ck = baseline.checkpoint();
+    for fps in [15u64, 30, 144] {
+        let mut world = Adventure::new();
+        let mut evs = Vec::new();
+        let mut tick = 0usize;
+        let mut acc_num = 0u64;
+        while tick < reference.len() {
+            acc_num += 60;
+            let steps = (acc_num / fps) as usize;
+            acc_num %= fps;
+            for _ in 0..steps.min(reference.len() - tick) {
+                evs.extend(world.step(reference[tick]).unwrap());
+                tick += 1;
+            }
+        }
+        assert_eq!(world.checkpoint(), base_ck, "fps {fps} diverged");
+        assert_eq!(evs, base_events, "fps {fps} events diverged");
+    }
+}

@@ -61,6 +61,7 @@ pub fn view(m: &Manifest, st: &View, frame: u64, content: &str) -> Result<SceneV
             eye,
             target: [x + dx, h - 0.08, z + dz],
             fov_deg: fov,
+            up: [0., 1., 0.],
         },
         sky: [0.13, 0.36, 0.57],
         shapes,

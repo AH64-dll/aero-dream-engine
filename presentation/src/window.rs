@@ -4,6 +4,7 @@ use std::ffi::{c_char, c_void, CStr};
 type P = *mut c_void;
 #[path = "controller.rs"]
 mod controller;
+pub use controller::PAD_ACTIONS;
 pub const ACTIONS: [(&str, usize); 19] = [
     ("quit", 41),
     ("pause", 19),
@@ -106,6 +107,7 @@ pub struct WindowInput {
     pub quit: bool,
     pub close_requested: bool,
     pub pressed_key: Option<usize>,
+    pub pressed_pad_button: Option<u8>,
     pub tap_side: i8,
     pub tap_forward: i8,
     pub tap_slide: bool,
@@ -202,6 +204,7 @@ impl InputState {
             quit: self.quit || on(41),
             close_requested: self.quit,
             pressed_key: self.pressed.iter().position(|v| *v),
+            pressed_pad_button: None,
             tap_side: on(7) as i8 - on(4) as i8,
             tap_forward: on(26) as i8 - on(22) as i8,
             tap_slide: on(224),
@@ -378,16 +381,34 @@ impl Window {
     ) -> Result<(), String> {
         remap(keys).map(|_| ())
     }
+    pub fn validate_controller_bindings(
+        keys: &std::collections::BTreeMap<String, u8>,
+    ) -> Result<(), String> {
+        controller::validate_pad_bindings(keys).map(|_| ())
+    }
+    pub fn pad_button_name(id: u8) -> &'static str {
+        controller::pad_button_name(id)
+    }
     pub fn configure(
         &mut self,
         keys: &std::collections::BTreeMap<String, usize>,
         dead_zone: i16,
     ) -> Result<(), String> {
-        if !(1000..=30000).contains(&dead_zone) {
-            return Err("dead zone must be 1000..30000".into());
+        self.configure_controls(keys, dead_zone, &std::collections::BTreeMap::new(), 5)
+    }
+    pub fn configure_controls(
+        &mut self,
+        keys: &std::collections::BTreeMap<String, usize>,
+        dead_zone: i16,
+        pad_keys: &std::collections::BTreeMap<String, u8>,
+        stick_sensitivity: u8,
+    ) -> Result<(), String> {
+        if !(1000..=30000).contains(&dead_zone) || !(1..=10).contains(&stick_sensitivity) {
+            return Err("dead zone must be 1000..30000 and stick sensitivity 1..10".into());
         }
         self.input.map = remap(keys)?;
-        self.controller = controller::Controller::new(dead_zone);
+        controller::validate_pad_bindings(pad_keys)?;
+        self.controller = controller::Controller::new(dead_zone, pad_keys, stick_sensitivity);
         Ok(())
     }
     pub fn poll(&mut self) -> WindowInput {

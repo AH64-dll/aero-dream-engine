@@ -7,6 +7,7 @@ fn run() -> Result<(), String> {
             eye: [0., 0., 0.],
             target: [0., 0., -1.],
             fov_deg: 60.,
+            up: [0., 1., 0.],
         },
         sky: [0.11, 0.19, 0.27],
         shapes: vec![Shape::cube(

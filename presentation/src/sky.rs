@@ -55,7 +55,13 @@ impl Sky {
         unsafe {
             let gl = &self.ctx;
             let forward = (vec(ca.target) - vec(ca.eye)).normalize();
-            let right = forward.cross(td::vec3(0., 1., 0.)).normalize();
+            let up_ref = vec(ca.up).normalize();
+            let right_raw = forward.cross(up_ref);
+            let right = if right_raw.dot(right_raw) > 1e-6 {
+                right_raw.normalize()
+            } else {
+                forward.cross(td::vec3(0., 0., 1.)).normalize()
+            };
             let up = right.cross(forward).normalize();
             gl.use_program(Some(self.program));
             let loc = |n| gl.get_uniform_location(self.program, n);

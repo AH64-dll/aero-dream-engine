@@ -32,6 +32,7 @@ fn run() -> Result<(), String> {
             eye: [0., 0., 0.],
             target: [0., 0., -1.],
             fov_deg: 58.,
+            up: [0., 1., 0.],
         },
         sky: [0.07, 0.15, 0.22],
         shapes: vec![ground, front],

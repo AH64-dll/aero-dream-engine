@@ -13,7 +13,7 @@ mod overlay;
 mod sky;
 pub use overlay::{OverlayStamp, DEFAULT_FOG_FRAGMENT};
 use std::{collections::HashMap, mem::ManuallyDrop, sync::Arc};
-use three_d::{self as td, context::HasContext};
+use three_d::{self as td, context::HasContext, InnerSpace};
 #[cfg(feature = "desktop")]
 #[path = "desktop_hud.rs"]
 mod desktop_hud;
@@ -72,6 +72,91 @@ pub struct OfflineRenderer {
 }
 fn vec(a: [f32; 3]) -> td::Vec3 {
     td::vec3(a[0], a[1], a[2])
+}
+fn checker_texture() -> td::CpuTexture {
+    static CACHE: std::sync::OnceLock<td::CpuTexture> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let data = (0..64)
+                .map(|i| {
+                    let c = if (i / 8 + i % 8) % 2 == 0 { 255 } else { 116 };
+                    [c, c, c]
+                })
+                .collect();
+            td::CpuTexture {
+                name: "original-8x8-check".into(),
+                width: 8,
+                height: 8,
+                data: td::TextureData::RgbU8(data),
+                min_filter: td::Interpolation::Nearest,
+                mag_filter: td::Interpolation::Nearest,
+                mipmap: None,
+                ..Default::default()
+            }
+        })
+        .clone()
+}
+fn build_model(
+    ctx: &td::Context,
+    art: Option<&ImportedArt>,
+    mesh_kind: MeshKind,
+    mat_kind: Material,
+    color: [u8; 3],
+    roughness: f32,
+) -> td::Gm<td::Mesh, td::PhysicalMaterial> {
+    let mut material = td::CpuMaterial {
+        name: format!("{mat_kind:?}"),
+        albedo: td::Srgba::new(color[0], color[1], color[2], 255),
+        metallic: if matches!(mesh_kind, MeshKind::Lamp(_)) {
+            art.expect("validated lamp").lamp_metallic
+        } else if mat_kind == Material::Metal {
+            0.72
+        } else {
+            0.04
+        },
+        roughness,
+        ..Default::default()
+    };
+    if mat_kind == Material::Glow {
+        material.emissive = td::Srgba::new(color[0], color[1], color[2], 255);
+    }
+    if mat_kind == Material::Tile {
+        material.albedo_texture = Some(checker_texture());
+    }
+    let mesh = match mesh_kind {
+        MeshKind::Lamp(i) => art.expect("checked lamp").lamp(i as usize),
+        MeshKind::Stack(i) => art.expect("checked stack").garden(i as usize),
+        MeshKind::Box => td::CpuMesh::cube(),
+        MeshKind::Bevel => meshes::bevel(),
+        MeshKind::Ring => meshes::ring(),
+        MeshKind::Bell => meshes::turned(&[
+            (-1., 0.),
+            (-1., 0.97),
+            (-0.88, 1.),
+            (-0.68, 0.80),
+            (-0.37, 0.68),
+            (0.4, 0.58),
+            (0.73, 0.46),
+            (0.95, 0.26),
+            (1., 0.),
+        ]),
+        MeshKind::Spindle => meshes::turned(&[
+            (-1., 0.),
+            (-0.8, 0.12),
+            (-0.23, 0.72),
+            (0.16, 1.),
+            (0.37, 0.98),
+            (0.70, 0.72),
+            (0.87, 0.44),
+            (1., 0.),
+        ]),
+        MeshKind::Crescent => meshes::crescent(),
+        MeshKind::Sphere => td::CpuMesh::sphere(16),
+    };
+    td::Gm::new(
+        td::Mesh::new(ctx, &mesh),
+        td::PhysicalMaterial::new_opaque(ctx, &material),
+    )
 }
 impl OfflineRenderer {
     pub fn new(width: u32, height: u32) -> Result<Self, String> {
@@ -236,6 +321,72 @@ impl OfflineRenderer {
             _ => return Err(format!("K4 unknown area {area}")),
         })
     }
+    /// Pre-compile sky, desktop HUD, and base PBR shaders before gameplay starts so tick 0 does not stall.
+    pub fn warm_up(&mut self) -> Result<(), String> {
+        self.owner.bind()?;
+        let ctx = &self.ctx;
+        if self.sky.is_none() {
+            *self.sky = Some(sky::Sky::new(ctx)?);
+        }
+        #[cfg(feature = "desktop")]
+        if self.hud.is_none() && matches!(self.owner, Owner::Desktop(_)) {
+            *self.hud = Some(desktop_hud::Hud::new(ctx)?);
+        }
+        let w = self.width;
+        let h = self.height;
+        let cam = td::Camera::new_perspective(
+            td::Viewport::new_at_origo(w, h),
+            td::vec3(0., 1., 1.),
+            td::vec3(0., 1., -1.),
+            td::vec3(0., 1., 0.),
+            td::degrees(68.),
+            0.04,
+            120.,
+        );
+        let sun = td::DirectionalLight::new(ctx, 2., td::Srgba::WHITE, td::vec3(-0.55, -1., -0.7));
+        let amb = td::AmbientLight::new(ctx, 0.65, td::Srgba::WHITE);
+        let lights: [&dyn td::Light; 2] = [&amb, &sun];
+        let rt = td::RenderTarget::screen(ctx, w, h);
+        rt.clear(td::ClearState::color_and_depth(0.1, 0.2, 0.3, 1., 1.));
+        if let Some(ref sky) = *self.sky {
+            let dummy = PlayerCamera::new([0., 1., 1.], [0., 1., -1.], 68.);
+            sky.draw(&dummy, 0, 0, true, w, h);
+        }
+        for (mesh_kind, mat_kind) in [
+            (MeshKind::Box, Material::Matte),
+            (MeshKind::Box, Material::Tile),
+            (MeshKind::Sphere, Material::Glow),
+            (MeshKind::Bevel, Material::Metal),
+            (MeshKind::Ring, Material::Metal),
+            (MeshKind::Bell, Material::Metal),
+            (MeshKind::Spindle, Material::Metal),
+            (MeshKind::Crescent, Material::Glow),
+        ] {
+            let roughness = if mat_kind == Material::Metal {
+                0.24_f32
+            } else {
+                0.65_f32
+            };
+            let color = [180u8, 180, 180];
+            let key = (mesh_kind, mat_kind, color, roughness.to_bits());
+            let m = self.models.entry(key).or_insert_with(|| {
+                build_model(
+                    ctx,
+                    self.art.as_ref(),
+                    mesh_kind,
+                    mat_kind,
+                    color,
+                    roughness,
+                )
+            });
+            m.set_transformation(td::Mat4::from_translation(td::vec3(0., 1., -3.)));
+            rt.render(&cam, [&*m], &lights);
+        }
+        unsafe {
+            ctx.finish();
+        }
+        Ok(())
+    }
     /// Draw directly to the double-buffered desktop surface. No GL readback or completion fence.
     #[cfg(feature = "desktop")]
     pub fn present_area(
@@ -379,7 +530,7 @@ impl OfflineRenderer {
             td::Viewport::new_at_origo(w, h),
             vec(ca.eye),
             vec(ca.target),
-            td::vec3(0., 1., 0.),
+            vec(ca.up).normalize(),
             td::degrees(ca.fov_deg),
             0.04,
             120.,
@@ -452,75 +603,13 @@ impl OfflineRenderer {
                 self.models.clear();
             }
             let m = self.models.entry(key).or_insert_with(|| {
-                let mut material = td::CpuMaterial {
-                    name: format!("{:?}", s.material),
-                    albedo: td::Srgba::new(s.color[0], s.color[1], s.color[2], 255),
-                    metallic: if matches!(s.mesh, MeshKind::Lamp(_)) {
-                        self.art.as_ref().expect("validated lamp").lamp_metallic
-                    } else if s.material == Material::Metal {
-                        0.72
-                    } else {
-                        0.04
-                    },
+                build_model(
+                    ctx,
+                    self.art.as_ref(),
+                    s.mesh,
+                    s.material,
+                    s.color,
                     roughness,
-                    ..Default::default()
-                };
-                if s.material == Material::Glow {
-                    material.emissive = td::Srgba::new(s.color[0], s.color[1], s.color[2], 255);
-                }
-                if s.material == Material::Tile {
-                    let data = (0..64)
-                        .map(|i| {
-                            let c = if (i / 8 + i % 8) % 2 == 0 { 255 } else { 116 };
-                            [c, c, c]
-                        })
-                        .collect();
-                    material.albedo_texture = Some(td::CpuTexture {
-                        name: "original-8x8-check".into(),
-                        width: 8,
-                        height: 8,
-                        data: td::TextureData::RgbU8(data),
-                        min_filter: td::Interpolation::Nearest,
-                        mag_filter: td::Interpolation::Nearest,
-                        mipmap: None,
-                        ..Default::default()
-                    });
-                }
-                let mesh = match s.mesh {
-                    MeshKind::Lamp(i) => self.art.as_ref().expect("checked lamp").lamp(i as usize),
-                    MeshKind::Stack(i) => {
-                        self.art.as_ref().expect("checked stack").garden(i as usize)
-                    }
-                    MeshKind::Box => td::CpuMesh::cube(),
-                    MeshKind::Bevel => meshes::bevel(),
-                    MeshKind::Ring => meshes::ring(),
-                    MeshKind::Bell => meshes::turned(&[
-                        (-1., 0.),
-                        (-1., 0.97),
-                        (-0.88, 1.),
-                        (-0.68, 0.80),
-                        (-0.37, 0.68),
-                        (0.4, 0.58),
-                        (0.73, 0.46),
-                        (0.95, 0.26),
-                        (1., 0.),
-                    ]),
-                    MeshKind::Spindle => meshes::turned(&[
-                        (-1., 0.),
-                        (-0.8, 0.12),
-                        (-0.23, 0.72),
-                        (0.16, 1.),
-                        (0.37, 0.98),
-                        (0.70, 0.72),
-                        (0.87, 0.44),
-                        (1., 0.),
-                    ]),
-                    MeshKind::Crescent => meshes::crescent(),
-                    MeshKind::Sphere => td::CpuMesh::sphere(16),
-                };
-                td::Gm::new(
-                    td::Mesh::new(ctx, &mesh),
-                    td::PhysicalMaterial::new_opaque(ctx, &material),
                 )
             });
             let q = s.rotation;
@@ -638,6 +727,7 @@ fn desktop_pixels_match_reference() {
                 eye: [0., 1., 0.],
                 target: [0., 0.8, -1.],
                 fov_deg: 68.,
+                up: [0., 1., 0.],
             },
             sky: [0.2, 0.4, 0.6],
             shapes: vec![Shape::cube(

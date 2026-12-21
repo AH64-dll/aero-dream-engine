@@ -43,6 +43,7 @@ fn scene(count: usize) -> SceneView {
             eye: [0., 0., 0.],
             target: [0., 0., -1.],
             fov_deg: 65.,
+            up: [0., 1., 0.],
         },
         sky: [0.09, 0.16, 0.22],
         shapes,

@@ -121,7 +121,25 @@ pub fn scene_options(
     });
     let (rev, rules) = a.active_rules();
     tag.generation = u64::from(rev);
-    tag.rule = aero_content::k2::sha256(&serde_json::to_vec(rules).map_err(|e| e.to_string())?);
+    tag.rule = {
+        type RuleCache =
+            std::cell::RefCell<Option<(u32, aero_simulation::adventure::AdventureRules, String)>>;
+        thread_local! {
+            static RULE_HASH: RuleCache = const { std::cell::RefCell::new(None) };
+        }
+        RULE_HASH.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some((cached_rev, cached_rules, cached_hash)) = slot.as_ref() {
+                if *cached_rev == rev && cached_rules == rules {
+                    return Ok::<String, String>(cached_hash.clone());
+                }
+            }
+            let digest =
+                aero_content::k2::sha256(&serde_json::to_vec(rules).map_err(|e| e.to_string())?);
+            *slot = Some((rev, rules.clone(), digest.clone()));
+            Ok(digest)
+        })?
+    };
     tag.shader = env!("AERO_PRESENTATION").into();
     tag.tick = s.tick;
     tag.frame = s.tick;
@@ -131,6 +149,7 @@ pub fn scene_options(
             eye: [x, y, z],
             target: [x + dx, y - 0.07, z + dz],
             fov_deg: 68.,
+            up: [0., 1., 0.],
         },
         sky: [0.15, 0.31, 0.43],
         shapes,
@@ -274,8 +293,26 @@ pub fn scene_options(
     let eye = v.camera.eye;
     v.shapes
         .retain(|o| profile.draws(&s.area, &o.id, o.center, eye));
-    v.tag.content =
-        aero_content::k2::sha256(format!("{}|{}|{}", rooms, profile.digest(), art).as_bytes());
+    v.tag.content = {
+        let profile_digest = profile.digest();
+        thread_local! {
+            static CONTENT_HASH: std::cell::RefCell<Option<(String, String)>> =
+                const { std::cell::RefCell::new(None) };
+        }
+        CONTENT_HASH.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if let Some((cached_prof, cached_hash)) = slot.as_ref() {
+                if *cached_prof == profile_digest {
+                    return cached_hash.clone();
+                }
+            }
+            let digest = aero_content::k2::sha256(
+                format!("{}|{}|{}", rooms, profile_digest, art).as_bytes(),
+            );
+            *slot = Some((profile_digest, digest.clone()));
+            digest
+        })
+    };
     Ok(v)
 }
 #[cfg(feature = "pbr")]
@@ -811,7 +848,12 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
         Some(w) => w,
         None => g.window()?,
     };
-    w.configure(&settings.bindings, settings.dead_zone)?;
+    w.configure_controls(
+        &settings.bindings,
+        settings.dead_zone,
+        &settings.controller_bindings,
+        settings.stick_sensitivity,
+    )?;
     w.set_title(title)?;
     let driver = w.driver.clone();
     let mode = if copy.is_some() { "copy" } else { "direct" };
@@ -824,6 +866,7 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
         contrast: settings.high_contrast,
     };
     install_art(&mut g)?;
+    g.warm_up()?;
     let mut log = if let Some(p) = recorded {
         let mut f = std::io::BufWriter::new(
             fs::OpenOptions::new()
@@ -864,6 +907,7 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
 
     let mut notice = ContactNotice::default();
     let mut pending = PendingInput::default();
+    let mut camera_rig = crate::camera::CameraRig::default();
     loop {
         let frame = Instant::now();
         let dt = frame.duration_since(last);
@@ -964,7 +1008,12 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
                                         Some(w) => w,
                                         None => g.window()?,
                                     };
-                                    host.configure(&next.bindings, next.dead_zone)?;
+                                    host.configure_controls(
+                                        &next.bindings,
+                                        next.dead_zone,
+                                        &next.controller_bindings,
+                                        next.stick_sensitivity,
+                                    )?;
                                     settings = next.clone();
                                     if !settings.captions {
                                         caption = None;
@@ -1033,6 +1082,15 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
                 }
                 let state = a.view();
                 let mut view = scene_options(&a, &profile, reduced)?;
+                let active_objects = a.objects();
+                view.camera = camera_rig.update(
+                    &view.camera,
+                    &state.area,
+                    state.upside_down,
+                    &active_objects,
+                    0.0,
+                    reduced,
+                );
                 view.prompt = Some(if let Some(editor) = &options {
                     editor.prompt(&settings)
                 } else if exit_failed {
@@ -1117,6 +1175,8 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
             }
             let v = a.view();
             notice.observe(&v, cmd.attack, &e);
+            camera_rig.tick_shake();
+            camera_rig.observe_events(&e, reduced, settings.flash_intensity);
             for ev in &e {
                 let (timbre, gain, ticks) = match ev.kind.as_str() {
                     "warn" => (Timbre::Warning, 0.17, ev.value.clamp(1, 20) as u32),
@@ -1163,6 +1223,15 @@ fn desktop_session(args: &[String], mut a: Adventure, title: &str) -> Result<(),
         let simulated = Instant::now();
         let s = a.view();
         let mut view = scene_options(&a, &profile, reduced)?;
+        let active_objects = a.objects();
+        view.camera = camera_rig.update(
+            &view.camera,
+            &s.area,
+            s.upside_down,
+            &active_objects,
+            dt.as_secs_f32(),
+            reduced,
+        );
         notice.annotate(&mut view);
         if let Some(prompt) = view.prompt.as_mut() {
             if !settings.bindings.is_empty() {

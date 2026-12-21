@@ -60,6 +60,7 @@ fn run() -> Result<(), String> {
                 eye: [0., 1.55, 0.45],
                 target: [0., 1.03, -3.1],
                 fov_deg: 70.,
+                up: [0., 1., 0.],
             },
             sky: [0.1, 0.2, 0.3],
             shapes: things,

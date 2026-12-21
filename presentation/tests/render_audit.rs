@@ -7,6 +7,7 @@ fn view() -> SceneView {
             eye: [0., 1.5, 0.35],
             target: [0., 0.5, -2.4],
             fov_deg: 68.,
+            up: [0., 1., 0.],
         },
         sky: [0.10, 0.20, 0.30],
         shapes: vec![],
