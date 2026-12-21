@@ -39,3 +39,8 @@ required-features=["pbr"]
 name="scale-probe"
 path="src/bin/scale-probe.rs"
 required-features=["pbr"]
+
+[[example]]
+name="render-scale"
+path="examples/render-scale.rs"
+required-features=["pbr"]
