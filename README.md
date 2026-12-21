@@ -50,3 +50,11 @@ mkdir -p ../saves/player1
 Press P or controller Start to pause. Use F or controller Y while paused to save. Wait for the generation number, then resume with P or Start. The pause panel follows remapped keys. Esc exits and saves when a slot is active. Without a slot, the panel shows that progress saving is unavailable.
 
 History lists newest first. A damaged newest save prevents automatic loading. To play an earlier generation, append `--recover 1` to the adventure command, substituting a valid number from history. Saving after recovery creates a new generation and preserves existing files. Only one process should write to a slot. Use separate runs for recording, tracing and exact replay checkpoints.
+
+### Pause options
+
+Press P / Start, then Tab / Back. Use Q and E or the shoulder buttons to browse. F / Y increases a value or starts keyboard binding. J / X lowers it or resets all keyboard bindings on a key page. A conflict leaves the old mapping intact. Press P / Start to stop capturing a key. Tab / Back applies the draft, P / Start cancels it. The active keys stay in effect until you apply the draft.
+
+Use `--preferences settings.json` with an existing JSON file (initially `{}` is enough) to save applied settings across sessions. With `--settings` or neither option, changes apply only to the current session. The command-line `--reduced-motion` overrides the preference. If another instance has changed the preferences, cancel and reopen the game before editing again.
+
+Run the interactive smoke test under a private display with `xvfb-run -a bash integration/options_smoke.sh ../target/release/aero-app direct`. Repeat with `copy` for the CPU presentation path.

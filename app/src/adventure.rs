@@ -547,6 +547,9 @@ pub fn play(args: &[String]) -> Result<(), String> {
     use std::time::{Duration, Instant};
     let mut a = Adventure::new();
     let mut destination = None;
+    use crate::settings::menu::{self, Menu, Outcome};
+    let mut options: Option<Menu> = None;
+    let mut preferences = None;
     let mut settings = crate::settings::Settings::default();
     let mut slot_path = None;
     let mut recover = None;
@@ -594,7 +597,15 @@ pub fn play(args: &[String]) -> Result<(), String> {
                 present = val.as_str()
             }
             "--trace" => trace_path = Some(PathBuf::from(val)),
-            "--settings" => settings = crate::settings::Settings::load(Path::new(val))?,
+            "--settings" | "--preferences" => {
+                if seen.contains("--settings") && seen.contains("--preferences") {
+                    return Err("choose --settings or --preferences".into());
+                }
+                settings = crate::settings::Settings::load(Path::new(val))?;
+                if key == "--preferences" {
+                    preferences = Some(PathBuf::from(val));
+                }
+            }
             "--slot" => slot_path = Some(PathBuf::from(val)),
             "--recover" => recover = Some(val.parse::<u64>().map_err(|_| "invalid generation")?),
             "--save" => destination = Some(PathBuf::from(val)),
@@ -653,6 +664,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
         .into_iter()
         .flatten(),
     )?;
+    let force_reduced = reduced;
     reduced |= settings.reduced_motion;
     let direct = if present == "copy" {
         None
@@ -724,15 +736,13 @@ pub fn play(args: &[String]) -> Result<(), String> {
     let mut caption = None;
     let mut paused = false;
     let mut saved_tick = None;
-    let pause_key = Window::key_name(*settings.bindings.get("pause").unwrap_or(&19));
-    let save_key = Window::key_name(*settings.bindings.get("interact").unwrap_or(&9));
     let mut pause_message = String::new();
     let t0 = Instant::now();
     let mut last = t0;
     let mut previous = None;
 
     let mut notice = ContactNotice::default();
-    let mut pending = AdventureInput::default();
+    let mut pending = PendingInput::default();
     loop {
         let frame = Instant::now();
         let dt = frame.duration_since(last);
@@ -743,13 +753,16 @@ pub fn play(args: &[String]) -> Result<(), String> {
         }
         .poll();
         let polled = Instant::now();
-        if k.quit {
+        if k.close_requested || (k.quit && options.is_none()) {
             break;
         }
-        let toggled = k.pause && prescribed.is_none() && !k.unfocused;
+        let was_editing = options.is_some();
+        let toggled = k.pause && !was_editing && prescribed.is_none() && !k.unfocused;
+
         if toggled {
             paused = !paused;
-            pending = AdventureInput::default();
+            pending = PendingInput::default();
+            let save_key = menu::key(&settings, "interact");
             pause_message = if saved_tick == Some(a.tick()) {
                 "SAVED".into()
             } else if slot.is_some() {
@@ -768,9 +781,65 @@ pub fn play(args: &[String]) -> Result<(), String> {
             })?;
         }
         if paused || (k.unfocused && prescribed.is_none()) {
-            pending = AdventureInput::default();
+            pending = PendingInput::default();
             if paused && !k.unfocused {
-                if k.interact && !toggled {
+                if let Some(editor) = options.as_mut() {
+                    match editor.input(k) {
+                        Outcome::Editing => (),
+                        Outcome::Cancel => {
+                            options = None;
+                        }
+                        Outcome::Apply => {
+                            let next = &editor.draft;
+                            let result = if let Some(path) = &preferences {
+                                menu::persist(path, &settings, next)
+                            } else {
+                                Ok(())
+                            };
+                            match result {
+                                Ok(()) => {
+                                    let host = match copy.as_mut() {
+                                        Some(w) => w,
+                                        None => g.window()?,
+                                    };
+                                    host.configure(&next.bindings, next.dead_zone)?;
+                                    settings = next.clone();
+                                    if !settings.captions {
+                                        caption = None;
+                                    }
+                                    options = None;
+                                    let status = if preferences.is_some() {
+                                        "OPTIONS SAVED"
+                                    } else {
+                                        "SESSION OPTIONS"
+                                    };
+                                    pause_message =
+                                        if slot.is_some() && saved_tick != Some(a.tick()) {
+                                            format!(
+                                                "{status}\n{} / Y    SAVE",
+                                                menu::key(&settings, "interact")
+                                            )
+                                        } else {
+                                            status.into()
+                                        };
+                                }
+                                Err(error) => {
+                                    eprintln!("Preferences not saved: {error}");
+                                    editor.warning = Some("SAVE FAILED - CANCEL OR RETRY".into());
+                                }
+                            }
+                        }
+                    }
+                } else if k.swap && !toggled {
+                    options = Some(Menu::new(&settings));
+                }
+                let preview = options.as_ref().map_or(&settings, |m| &m.draft);
+                reduced = force_reduced || preview.reduced_motion;
+                g.hud_style = aero_presentation::HudStyle {
+                    scale: preview.text_scale,
+                    contrast: preview.high_contrast,
+                };
+                if k.interact && !toggled && !was_editing && options.is_none() {
                     if let Some(slot) = &mut slot {
                         if saved_tick != Some(a.tick()) {
                             pause_message = match slot.publish(&a) {
@@ -780,7 +849,10 @@ pub fn play(args: &[String]) -> Result<(), String> {
                                 }
                                 Err(e) => {
                                     eprintln!("Save failed: {e}");
-                                    format!("SAVE FAILED | {save_key} / Y RETRY")
+                                    format!(
+                                        "SAVE FAILED\n{} / Y    RETRY",
+                                        menu::key(&settings, "interact")
+                                    )
                                 }
                             };
                         }
@@ -788,9 +860,15 @@ pub fn play(args: &[String]) -> Result<(), String> {
                 }
                 let state = a.view();
                 let mut view = scene_options(&a, &profile, reduced)?;
-                view.prompt = Some(format!(
-                    "PAUSED | {pause_message} | {pause_key} / START RESUME"
-                ));
+                view.prompt = Some(if let Some(editor) = &options {
+                    editor.prompt(&settings)
+                } else {
+                    format!(
+                        "PAUSED\n{pause_message}\n{} / BACK    OPTIONS\n{} / START    RESUME",
+                        menu::key(&settings, "swap"),
+                        menu::key(&settings, "pause")
+                    )
+                });
                 if let Some(w) = copy.as_mut() {
                     let cap = g.render_area(&view, &state.area, reduced)?;
                     cap.require(&view.tag)?;
@@ -807,31 +885,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
             last = Instant::now();
             continue;
         }
-        if k.focus_reset {
-            pending = AdventureInput::default();
-        }
-        if k.unfocused {
-            pending = AdventureInput {
-                unfocused: true,
-                ..Default::default()
-            };
-        } else {
-            pending.side = k.side;
-            pending.forward = k.forward;
-            pending.turn = if k.turn != 0 { k.turn } else { pending.turn };
-            pending.attack |= k.attack;
-            pending.interact |= k.interact;
-            pending.interrupt |= k.interrupt;
-            pending.dash |= k.dash;
-            pending.jump |= k.jump;
-            pending.dive = k.dive;
-            pending.glide = k.jump;
-            pending.slide = k.slide;
-            pending.tune |= k.tune;
-            pending.swap |= k.swap;
-            pending.retry |= k.retry;
-            pending.unfocused = false;
-        }
+        pending.poll(k);
         // Do not charge shader compilation or the first swap to gameplay.
         // Present the initial state before starting the simulation clock.
         let steps = if previous.is_none() {
@@ -850,7 +904,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
         while a.tick() < stop {
             let cmd = prescribed
                 .as_ref()
-                .map_or(pending, |v| v[a.tick() as usize]);
+                .map_or_else(|| pending.take(), |v| v[a.tick() as usize]);
             let e = a.step(cmd).map_err(str::to_string)?;
             if let Some(f) = &mut log {
                 let flags = [
@@ -924,15 +978,6 @@ pub fn play(args: &[String]) -> Result<(), String> {
                     sink = None
                 }
             }
-            pending = AdventureInput {
-                side: pending.side,
-                forward: pending.forward,
-                unfocused: pending.unfocused,
-                dive: pending.dive,
-                slide: pending.slide,
-                glide: pending.glide,
-                ..Default::default()
-            };
         }
         let simulated = Instant::now();
         let s = a.view();
@@ -1013,4 +1058,116 @@ pub fn play(args: &[String]) -> Result<(), String> {
         a.view().stamps
     );
     Ok(())
+}
+
+/// Held inputs span catch-up steps. Presses survive zero-step frames exactly once.
+#[cfg(feature = "desktop")]
+#[derive(Default)]
+struct PendingInput {
+    held: AdventureInput,
+    edges: AdventureInput,
+}
+#[cfg(feature = "desktop")]
+impl PendingInput {
+    fn poll(&mut self, k: aero_presentation::window::WindowInput) {
+        if k.focus_reset || k.unfocused {
+            *self = Self::default();
+        }
+        if k.unfocused {
+            self.held.unfocused = true;
+            return;
+        }
+        self.held = AdventureInput {
+            side: k.side,
+            forward: k.forward,
+            dive: k.dive,
+            slide: k.slide,
+            glide: k.held_jump,
+            jump: k.held_jump,
+            ..Default::default()
+        };
+        let e = &mut self.edges;
+        if k.tap_side != 0 {
+            e.side = k.tap_side.clamp(-1, 1);
+        }
+        if k.tap_forward != 0 {
+            e.forward = k.tap_forward.clamp(-1, 1);
+        }
+        if k.turn != 0 {
+            e.turn = k.turn;
+        }
+        e.dive |= k.tap_dive;
+        e.slide |= k.tap_slide;
+        e.jump |= k.jump;
+        e.attack |= k.attack;
+        e.interact |= k.interact;
+        e.interrupt |= k.interrupt;
+        e.dash |= k.dash;
+        e.tune |= k.tune;
+        e.swap |= k.swap;
+        e.retry |= k.retry;
+    }
+    fn take(&mut self) -> AdventureInput {
+        let mut cmd = std::mem::take(&mut self.edges);
+        if self.held.side != 0 {
+            cmd.side = self.held.side;
+        }
+        if self.held.forward != 0 {
+            cmd.forward = self.held.forward;
+        }
+        cmd.slide |= self.held.slide;
+        cmd.dive |= self.held.dive;
+        cmd.glide = self.held.glide;
+        cmd.jump |= self.held.jump;
+        cmd.unfocused = self.held.unfocused;
+        cmd
+    }
+}
+#[cfg(feature = "desktop")]
+#[test]
+fn buffered_taps_holds_and_focus_across_stalls() {
+    use aero_presentation::window::WindowInput;
+    let mut p = PendingInput::default();
+    for polls in [0, 1, 2, 4, 8, 16] {
+        p.poll(WindowInput {
+            tap_forward: 1,
+            tap_dive: true,
+            attack: true,
+            ..Default::default()
+        });
+        for _ in 0..polls {
+            p.poll(WindowInput::default());
+        }
+        assert_eq!(
+            p.take(),
+            AdventureInput {
+                forward: 1,
+                dive: true,
+                attack: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(p.take(), AdventureInput::default());
+    }
+    p.poll(WindowInput {
+        jump: true,
+        held_jump: true,
+        side: -1,
+        turn: 1,
+        ..Default::default()
+    });
+    for n in 0..8 {
+        let cmd = p.take();
+        assert!(cmd.glide && cmd.jump && cmd.side == -1);
+        assert_eq!(cmd.turn, if n == 0 { 1 } else { 0 });
+    }
+    p.poll(WindowInput {
+        attack: true,
+        ..Default::default()
+    });
+    p.poll(WindowInput {
+        focus_reset: true,
+        ..Default::default()
+    });
+    assert_eq!(p.take(), AdventureInput::default());
 }

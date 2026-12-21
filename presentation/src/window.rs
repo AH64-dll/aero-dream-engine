@@ -4,7 +4,7 @@ use std::ffi::{c_char, c_void, CStr};
 type P = *mut c_void;
 #[path = "controller.rs"]
 mod controller;
-const ACTIONS: [(&str, usize); 19] = [
+pub const ACTIONS: [(&str, usize); 19] = [
     ("quit", 41),
     ("pause", 19),
     ("right", 7),
@@ -104,6 +104,13 @@ pub struct Window {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WindowInput {
     pub quit: bool,
+    pub close_requested: bool,
+    pub pressed_key: Option<usize>,
+    pub tap_side: i8,
+    pub tap_forward: i8,
+    pub tap_slide: bool,
+    pub tap_dive: bool,
+    pub held_jump: bool,
     pub pause: bool,
     pub side: i8,
     pub forward: i8,
@@ -193,6 +200,13 @@ impl InputState {
         let now = |i: usize| self.held[self.map[i]];
         WindowInput {
             quit: self.quit || on(41),
+            close_requested: self.quit,
+            pressed_key: self.pressed.iter().position(|v| *v),
+            tap_side: on(7) as i8 - on(4) as i8,
+            tap_forward: on(26) as i8 - on(22) as i8,
+            tap_slide: on(224),
+            tap_dive: on(25),
+            held_jump: now(6),
             pause: on(19),
             unfocused: !self.focused,
             focus_reset: self.focus_reset,
@@ -358,6 +372,11 @@ impl Window {
             }
             CStr::from_ptr(ptr).to_string_lossy().into_owned()
         }
+    }
+    pub fn validate_bindings(
+        keys: &std::collections::BTreeMap<String, usize>,
+    ) -> Result<(), String> {
+        remap(keys).map(|_| ())
     }
     pub fn configure(
         &mut self,
@@ -545,6 +564,23 @@ mod tests {
         e.0[13] = repeat;
         e.0[16..20].copy_from_slice(&scan.to_ne_bytes());
         e
+    }
+    #[test]
+    fn movement_taps_survive_a_single_poll_without_becoming_holds() {
+        let mut state = InputState::new(true);
+        for key in [4, 26, 224, 25, 6] {
+            state.event(1, &event(0x300, 1, 0, 0, key));
+            state.event(1, &event(0x301, 1, 0, 0, key));
+        }
+        let k = state.input();
+        assert_eq!(
+            (k.tap_side, k.tap_forward, k.side, k.forward),
+            (-1, 1, 0, 0)
+        );
+        assert!(k.tap_slide && k.tap_dive && k.jump);
+        assert!(!k.slide && !k.dive && !k.held_jump);
+        state.start_batch();
+        assert_eq!(state.input().tap_forward, 0);
     }
     #[test]
     fn actual_sdl_queue_preserves_same_batch_attack_tune_and_jump() {

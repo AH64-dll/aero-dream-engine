@@ -53,6 +53,10 @@ pub struct Style {
     pub contrast: bool,
 }
 pub(super) fn panel_impl(p: &mut [[u8; 4]], w: u32, h: u32, s: &str, mask: bool, style: Style) {
+    if s.contains('\n') {
+        pause_card(p, w, h, s, style);
+        return;
+    }
     let sc = if style.scale == 0 {
         (w / 320).clamp(1, 3)
     } else {
@@ -222,5 +226,79 @@ mod tests {
                 .any(|q| *q == [213, 247, 241, 255]));
         }
         assert_eq!(p[100], [222, 200, 180, 255]);
+    }
+}
+
+/// The same opaque card pixels are used by the CPU capture and GL overlay.
+/// Fit long remapped key names even at the smallest supported window size.
+fn pause_card(p: &mut [[u8; 4]], w: u32, h: u32, s: &str, style: Style) {
+    let lines: Vec<_> = s.lines().collect();
+    let widest = lines
+        .iter()
+        .map(|l| l.chars().count() as u32)
+        .max()
+        .unwrap_or(0)
+        .max(28);
+    let card_w = widest * 4 + 16;
+    let card_h = lines.len() as u32 * 10 + 16;
+    let requested = if style.scale == 0 {
+        (w / 260).clamp(2, 5)
+    } else {
+        style.scale.min(5)
+    };
+    let sc = requested.min(w / card_w).min(h / card_h).max(1);
+    let left = w.saturating_sub(card_w * sc) / 2;
+    let top = h.saturating_sub(card_h * sc) / 2;
+    let accent = if style.contrast {
+        [255, 241, 90, 255]
+    } else {
+        [100, 237, 209, 255]
+    };
+    let panel = if style.contrast {
+        [0, 0, 0, 255]
+    } else {
+        [12, 24, 43, 255]
+    };
+    for y in top..(top + card_h * sc).min(h) {
+        let row = (y - top) / sc;
+        let color = match row {
+            0 => accent,
+            15..=24 if !style.contrast => [22, 60, 75, 255],
+            _ => panel,
+        };
+        let start = (y * w + left) as usize;
+        let len = (card_w * sc).min(w - left) as usize;
+        p[start..start + len].fill(color);
+    }
+    for (i, line) in lines.iter().enumerate() {
+        let y = top + (7 + 10 * i as u32) * sc;
+        let ink = if i == 0 { accent } else { [248, 253, 255, 255] };
+        text(p, (w, h), (left + 8 * sc, y), sc, line.chars(), ink);
+    }
+}
+
+#[test]
+fn paused_options_fit_small_windows_and_match_gpu_mask() {
+    let message="OPTIONS    07 / 26\nDEAD ZONE: 12000\nKEY IN USE OR INVALID - TRY AGAIN\nQ E / LB RB    SELECT\nF / Y    INCREASE\nJ / X    DECREASE\nTAB / BACK    APPLY\nP / START    CANCEL";
+    for (w, h) in [(320, 180), (800, 450), (1920, 1080)] {
+        let style = Style {
+            scale: 5,
+            contrast: true,
+        };
+        let mut pixels = vec![[0; 4]; w * h];
+        let mut mask = pixels.clone();
+        panel_impl(&mut pixels, w as u32, h as u32, message, false, style);
+        panel_impl(&mut mask, w as u32, h as u32, message, true, style);
+        assert_eq!(pixels, mask);
+        let mut runs = 0;
+        let mut lit = false;
+        for row in pixels.chunks_exact(w) {
+            let white = row.contains(&[248, 253, 255, 255]);
+            if white && !lit {
+                runs += 1;
+            }
+            lit = white;
+        }
+        assert_eq!(runs, 7);
     }
 }

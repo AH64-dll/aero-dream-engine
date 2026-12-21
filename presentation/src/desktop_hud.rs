@@ -66,7 +66,9 @@ impl Hud {
         }
         // At the largest font scale, the upper panel ends at row 120 and
         // three prompt lines consume 150 rows. Small windows use one full strip.
-        let rows = h.min(320);
+        // Multi-line pause cards span the center. Cache their full mask only
+        // while paused, then return to the two small gameplay strips.
+        let rows = if prompt.contains('\n') { h } else { h.min(320) };
         let ctx = &self.ctx;
         unsafe {
             ctx.active_texture(gl::TEXTURE0);
@@ -110,8 +112,8 @@ impl Hud {
             let origin = ctx.get_uniform_location(self.program, "origin");
             for (y, start, length) in [(0, rows / 2, rows - rows / 2), (h - rows / 2, 0, rows / 2)]
             {
-                if (start == 0 && notice.is_none() && h > 320)
-                    || (start > 0 && prompt.is_empty() && h > 320)
+                if (start == 0 && notice.is_none() && h > rows)
+                    || (start > 0 && prompt.is_empty() && h > rows)
                 {
                     continue;
                 }

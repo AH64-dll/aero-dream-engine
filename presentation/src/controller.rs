@@ -49,7 +49,12 @@ impl State {
             k.turn = on(10) as i8 - on(9) as i8;
         }
         k.pause |= on(6);
+        k.held_jump |= down(0);
         k.jump |= down(0);
+        k.tap_side += on(14) as i8 - on(13) as i8;
+        k.tap_forward += on(11) as i8 - on(12) as i8;
+        k.tap_slide |= on(7);
+        k.tap_dive |= on(16);
         k.dash |= on(1);
         k.attack |= on(2);
         k.interact |= on(3);
