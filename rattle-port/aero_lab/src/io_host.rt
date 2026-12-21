@@ -1,0 +1,17 @@
+use aero_lab_core::{Host,R};use session::adventure::SessionContext;use session::scene::SceneInputs;use renderer::OfflineRenderer;
+use simulation::adventure::Adventure;use wire::Value as V;
+fn t(s:&str)->V{V::Text(s.into())}fn n(i:u64)->V{V::Number(i.to_string())}
+struct Graph<'a>{ctx:SessionContext<'a>,profile:content::scene_profile::Profile,scene:SceneInputs,gpu:Option<OfflineRenderer>,desktop:bool}
+impl Host for Graph<'_>{
+ fn build(&self)->&str{self.ctx.build}
+ fn frames(&self)->bool{true}
+ fn playtest(&self,w:Adventure,r:u64)->R<()>{if !self.desktop{return Err("desktop unavailable".into())}session::adventure::playtest(w,r,&self.ctx)}
+ fn frame(&mut self,w:&Adventure,at:usize,pixels:bool,before:bool,reduced:bool,input:&str,revision:u64)->R<V>{
+ let v=session::scene::scene_options(w,&self.profile,reduced,&mut self.scene)?;if self.gpu.is_none(){let mut g=OfflineRenderer::new(640,360,self.ctx.resources)?;session::scene::install_art(&mut g,self.ctx.resources)?;self.gpu=Some(g);}
+ let g=self.gpu.as_mut().ok_or("no-render")?;let c=g.render_area(&v,&w.view().area,reduced)?;c.require(&v.tag)?;let mut rgba=Vec::with_capacity(c.pixels.len()*4);for p in &c.pixels{rgba.extend_from_slice(p);}let z=&c.tag;
+ let mut rows=vec![("origin",t("offscreen")),("before",V::Bool(before)),("input",t(input)),("project_revision",n(revision)),("size",V::List(vec![n(640),n(360)])),("tick",n(at as u64)),("reduced",V::Bool(reduced)),("camera",t("player")),("build",t(&z.build)),("content",t(&z.content)),("rule",t(&z.rule)),("shader",t(&z.shader)),("session",t(&z.session)),("rgba8",t(&composition::hash(&rgba)?)),("driver",t(&g.driver))];
+ if pixels{let alpha=b"0123456789abcdef";let mut hex=String::new();for b in c.ppm(){hex.push(alpha[usize::from(b>>4)] as char);hex.push(alpha[usize::from(b&15)] as char);}rows.push(("ppm_hex",V::Text(hex)));}
+ Ok(V::Object(rows.into_iter().map(|(k,v)|(k.into(),v)).collect()))}
+}
+pub fn launch(desktop:bool)->R<()>{let b=composition::Boot::open(false)?;let ctx=SessionContext{assets:&b.campaign,resources:&b.root,authority:&b.ids.authority,build:&b.ids.image,session:&b.ids.session,shader:&b.ids.presentation,layout:&b.layout};
+ let scene=SceneInputs::new(&ctx)?;let profile=content::scene_profile::Profile::load(&b.root).map_err(|e|e.to_string())?;let mut g=Graph{ctx,profile,scene,gpu:None,desktop};aero_lab_core::launch(&b,&mut g,desktop)}

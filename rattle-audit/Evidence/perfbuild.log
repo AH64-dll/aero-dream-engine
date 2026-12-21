@@ -1,0 +1,59 @@
+   Compiling wire v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/wire)
+   Compiling digest v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/digest)
+   Compiling storage v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/storage)
+   Compiling platform v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/platform)
+warning: unused import: `self`
+ --> storage/src/publication.rs:2:52
+  |
+2 | use std::fs::{self,File,OpenOptions};use std::io::{self,ErrorKind,Read,Seek,SeekFrom,Write};
+  |                                                    ^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: unnecessary parentheses around assigned value
+  --> platform/src/controller.rs:22:35
+   |
+22 |         if !self.armed{self.armed=(buttons==0 && x==0 && y==0);return;}
+   |                                   ^                          ^
+   |
+   = note: `#[warn(unused_parens)]` on by default
+help: remove these parentheses
+   |
+22 -         if !self.armed{self.armed=(buttons==0 && x==0 && y==0);return;}
+22 +         if !self.armed{self.armed=buttons==0 && x==0 && y==0;return;}
+   |
+
+   Compiling resources v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/resources)
+   Compiling identity v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/identity)
+   Compiling contracts v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/contracts)
+warning: `platform` (lib) generated 1 warning (run `cargo fix --lib -p platform` to apply 1 suggestion)
+   Compiling content v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/content)
+   Compiling presentation v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/presentation)
+warning: `storage` (lib) generated 1 warning (run `cargo fix --lib -p storage` to apply 1 suggestion)
+   Compiling renderer v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/renderer)
+warning: unused imports: `null_mut` and `null`
+ --> renderer/src/gl.rs:8:16
+  |
+8 | use std::ptr::{null,null_mut};
+  |                ^^^^ ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` on by default
+
+warning: unused import: `CpuMesh`
+ --> renderer/src/world_gpu.rs:7:33
+  |
+7 | use presentation::meshes::{self,CpuMesh,norm,sub,cross,dot};
+  |                                 ^^^^^^^
+
+warning: unused import: `self as values`
+ --> renderer/src/lib.rs:3:20
+  |
+3 | use presentation::{self as values,*,imported::ImportedArt as Art};
+  |                    ^^^^^^^^^^^^^^
+
+   Compiling simulation v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/simulation)
+warning: `renderer` (lib) generated 3 warnings (run `cargo fix --lib -p renderer` to apply 3 suggestions)
+   Compiling kernel v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/kernel)
+   Compiling composition v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/composition)
+   Compiling render_scale v0.1.0 (/var/tmp/aero-audit.9CTvpxMV/render_scale)
+    Finished `release` profile [optimized] target(s) in 7.96s

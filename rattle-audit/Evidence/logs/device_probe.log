@@ -1,0 +1,1 @@
+window_submit=true video_driver=x11 rendered_by=Mesa / llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 audio_driver=dummy queued_then_drained=32000->25856; physical_monitor_and_audibility=not_assessed

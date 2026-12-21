@@ -1,0 +1,22 @@
+#![dialect(Rust)]
+use presentation::{PlayerCamera,meshes::{cross,norm,dot,sub}};
+use crate::gl::*;
+pub struct Sky{vao:Vao,p:Program}
+impl Sky {
+    pub fn new(vert:&str,frag:&str)->Result<Self,String>{
+        let p=Program::link(vert,frag,"archive sky compile: ","archive sky link ")?;
+        Ok(Self{vao:Vao::new()?,p})
+    }
+    pub fn draw(&self,c:&PlayerCamera,zone:i32,tick:u64,reduced:bool,w:u32,h:u32){
+        let forward=norm(sub(c.target,c.eye));let r=cross(forward,norm(c.up));
+        let right=if dot(r,r)>1e-6{norm(r)}else{norm(cross(forward,[0.0,0.0,1.0]))};
+        let up=norm(cross(right,forward));
+        unsafe{
+            glUseProgram(self.p.0);self.p.v3("eye",c.eye);self.p.v3("ahead",forward);self.p.v3("right_axis",right);self.p.v3("up_axis",up);
+            self.p.scalar("tan_half",(c.fov_deg*0.5).to_radians().tan());self.p.scalar("aspect",w as f32/h as f32);
+            self.p.scalar("seconds",if reduced{0.0}else{(tick%360000) as f32/60.0});self.p.integer("zone",zone);
+            full_view(w,h);glEnable(DEPTH);glDepthFunc(ALWAYS);glDepthMask(1);
+            glBindVertexArray(self.vao.0);glDrawArrays(TRI,0,3);glBindVertexArray(0);glUseProgram(0);glDepthFunc(LESS);
+        }
+    }
+}

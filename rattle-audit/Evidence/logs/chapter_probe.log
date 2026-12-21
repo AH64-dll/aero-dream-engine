@@ -1,0 +1,13 @@
+origin=evaluator-art-calibration, not ordinary play
+backend=Mesa / llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1
+resolution=640x360
+reflection=procedural environment, not full scene reflection
+water_optics=analytical, nonvolumetric
+human_mood=not_assessed
+deep-end,objects=53,colors=14507,moving_pixels=72866,steady_mode_unchanged=true
+underwater_diagnostic_changed=230398
+dream-lab,objects=27,colors=9153,moving_pixels=37789,steady_mode_unchanged=true
+neighborhood,objects=69,colors=11197,moving_pixels=35289,steady_mode_unchanged=true
+lullaby,objects=45,colors=11604,moving_pixels=39514,steady_mode_unchanged=true
+arcade,objects=28,colors=10355,moving_pixels=29544,steady_mode_unchanged=true
+broken-sky,objects=29,colors=10205,moving_pixels=40283,steady_mode_unchanged=true

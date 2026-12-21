@@ -1,0 +1,6 @@
+module(name = "aero_dream_rattle")
+bazel_dep(name = "rattle")
+# Checkout anthropics/rattle at 3237c1496bb7566637d2bacf51c67d8c984d4e56 next to this port.
+# The upstream module root is its rattle/ subdirectory, not the Git repository root.
+local_path_override(module_name = "rattle", path = "../rattle/rattle")
+bazel_dep(name = "rules_cc", version = "0.2.18")

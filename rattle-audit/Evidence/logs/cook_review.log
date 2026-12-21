@@ -1,0 +1,10 @@
+DE3 rejection=missing-reference source=fixtures/content/src/scene-profile.json line=1 id=adventure.scene-profile field=drain_target: unresolved deep-end portal 'aero:missing:drain'; original profile retained atomic retained_before_exit_hash=52169a5cccbec235c97ac577d610b22d139edb84d5a9c47b436feb85038d26dc accepted_radius=700 original_drain=drain
+PASS DE3 original route crossed to dream-lab via ordinary controls at tick 137
+FIXED NB4: camera=[0.0, 1.55, 0.0]->[0.0, 1.4799999, -1.0] fov=68 tick=322 roi=(1014, 498, 24, 16) guard=(40, 40, 48, 48)
+MEASURE NB4 raw_submitted_shapes=86=>85 added=[] removed=["street-hours"] px_delta=15266 roi_linear_MAE=0.221770 protected=0.000000 max_30_null=0.000000 threshold=0.011765 state=ead615888e03bf45eeee22230bbfb4f8f0b2108f9373d89137ab9b7ea1d12e1d driver=Mesa / llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1
+NB4 Ok(())
+FIXED BS3-hidden: camera=[0.0, 1.55, 0.0]->[0.0, 1.4799999, -1.0] fov=68 tick=1280 roi=(948, 627, 24, 16) guard=(40, 40, 48, 48)
+MEASURE BS3-hidden raw_submitted_shapes=38=>44 added=["bs-chair-back", "bs-chair-leg-ne", "bs-chair-leg-nw", "bs-chair-leg-se", "bs-chair-leg-sw", "bs-chair-seat"] removed=[] px_delta=0 roi_linear_MAE=0.000000 protected=0.000000 max_30_null=0.000000 threshold=0.011765 state=52f4826763c344e8a2caeea35e79a3ae81380685144d0ad8659c31215fb6b7a9 driver=Mesa / llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1
+FIXED BS3-reveal: camera=[2.4, 1.55, 0.0]->[2.4, 1.4799999, -1.0] fov=68 tick=1304 roi=(458, 627, 24, 16) guard=(40, 40, 48, 48)
+MEASURE BS3-reveal raw_submitted_shapes=38=>44 added=["bs-chair-back", "bs-chair-leg-ne", "bs-chair-leg-nw", "bs-chair-leg-se", "bs-chair-leg-sw", "bs-chair-seat"] removed=[] px_delta=25267 roi_linear_MAE=0.448973 protected=0.000000 max_30_null=0.000000 threshold=0.011765 state=687806bdcf38c89e4f6c0ceea7ef431ff4ad91cfd3c2943f2d195b1b56de18e0 driver=Mesa / llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1
+BS3 hidden=Ok(()) reveal=Ok(())

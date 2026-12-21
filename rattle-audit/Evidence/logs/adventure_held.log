@@ -1,0 +1,8 @@
+DE1 PASS radius 700 to 1200mm. Exact 950mm exposes prompt and normal use is necessary; exact 1450mm remains rejected.
+DE2 PASS normal C,A,C,B: unique counts 1,2,3; one drain unlock at tick 124.
+DL2 PASS 50 to 44 ticks; never re-enabled while occupied, one repair at first clear tick 219, re-entry physically blocked at x=900mm.
+DL3 PASS +5 tick delay settled on the 3200mm ceiling and walked to marker; repeated pending use caused no extra flip.
+NB1 PASS +1m first trigger; old position no credit, double moved interaction/reload deduped, six distinct memories activated TV once.
+LU1 PASS impact 90 to 94 (+4) ticks, warning stayed at +70, single eligible hit, no hit outside contact.
+LU2 PASS [0,1,2,2,4] gives only 0b10111; toy 3 opens once; after regather, toy 3 alone stays closed.
+LU3 PASS edit 6 ticks before original close: old close 1088; next 474-tick opening hit once at 1646, refused at 1647.

@@ -1,0 +1,1 @@
+originals only; no claim that a GPU streamed these bytes; dock=3064 garden=590 dock_generation=1 reloaded_generation=3 limit=8000; Telemetry { loaded: 3, hits: 1, evicted: 1, reclaimed_bytes: 3064, storage_bytes: 6718, resident_bytes: 3654, max_resident_bytes: 3654, max_old_plus_staged_bytes: 3654, storage_read_ns: 179394, hash_check_ns: 36579 }

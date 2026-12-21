@@ -1,0 +1,2 @@
+offscreen readback: Mesa / llvmpipe (LLVM 19.1.7, 256 bits) / 4.5 (Core Profile) Mesa 25.0.7-2+deb13u1 640x360 at tick 40
+{"event_count":15,"hash":"9950d68acafa6120a1caf312b7516891725cfacae75690f7de88108ab1346208","hp":29,"mode":"ordinary scripted input (not independent discovery)","tick":80,"valve":true,"x_mm":2000,"z_mm":-3000}

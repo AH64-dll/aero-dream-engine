@@ -1,0 +1,1 @@
+D->B cold 31 writes, warm 0 writes, canceled=canceled. Successful moved pillar z=-2.5m gave actual stop z=-2000mm vs old -1000mm, old source preserved and runnable. Changed writes 4, retained hits 27.

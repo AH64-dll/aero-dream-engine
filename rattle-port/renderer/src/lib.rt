@@ -1,0 +1,188 @@
+#![dialect(Rust)]
+pub mod gl;mod egl;mod desktop_hud;mod overlay;mod sky;mod world_gpu;
+use presentation::{self as values,*,imported::ImportedArt as Art};
+pub use presentation::imported::ImportedArt;
+pub use overlay::OverlayStamp;
+use platform::window::Window;
+use resources::Root;
+use std::collections::BTreeMap;
+use std::time::Instant;
+use gl::*;
+enum Owner{Pbuffer(egl::Egl),Desktop(Window)}
+impl Owner{
+    fn bind(&self)->Result<(),String>{match self{Self::Pbuffer(e)=>e.bind(),Self::Desktop(w)=>w.bind()}}
+    fn prepare_destroy(&mut self)->Result<(),String>{match self{Self::Pbuffer(e)=>e.prepare_destroy(),Self::Desktop(w)=>w.bind()}}
+}
+#[derive(Clone,Copy,Default,Debug)]
+pub struct FrameTiming{pub submit_micros:u64,pub fence_micros:u64,pub readback_micros:u64,pub hud_pack_micros:u64}
+#[derive(Clone,Copy,PartialEq,Eq)]enum Surface{Active,Preview,Desktop}
+struct Sources{vertex:String,fog:String,sky:String,hud:String}
+impl Sources{
+    fn read(root:&Root)->Result<Self,String>{
+        let get=|name:&str| -> Result<String,String>{
+            let b=root.view(name).map_err(|e|format!("{name}: {e:?}"))?;
+            Ok(std::str::from_utf8(b).map_err(|e|format!("{name}: {e}"))?.to_string())
+        };
+        Ok(Self{vertex:get("shaders/fog-present.vert")?,fog:get("shaders/fog-present.frag")?,sky:get("shaders/archive-sky.frag")?,hud:get("shaders/desktop-hud.frag")?})
+    }
+}
+#[derive(Default)]struct Queries([u32;4]);
+impl Queries{
+    fn acquire()->Option<Self>{
+        let mut q=Self::default();
+        unsafe{for i in 0..4{glGenQueries(1,&mut q.0[i]);if q.0[i]==0{return None}}}Some(q)
+    }
+    fn mark(&self,i:usize){unsafe{glQueryCounter(self.0[i],0x8e28)}}
+    fn times(&self)->[u64;3]{let mut ns=[0u64;4];for i in 0..4{unsafe{glGetQueryObjectui64v(self.0[i],0x8866,&mut ns[i])}}
+        [ns[1].saturating_sub(ns[0]),ns[2].saturating_sub(ns[1]),ns[3].saturating_sub(ns[2])]}
+}
+impl Drop for Queries{fn drop(&mut self){unsafe{for id in &self.0{if *id!=0{glDeleteQueries(1,id);}}}}}
+// Geometry is independent of per-draw material uniforms. Imported meshes are invalidated on art replacement.
+type Key=u16;
+fn mesh_key(k:MeshKind)->u16 {match k{MeshKind::Box=>0,MeshKind::Sphere=>1,MeshKind::Ring=>2,MeshKind::Bell=>3,
+    MeshKind::Spindle=>4,MeshKind::Crescent=>5,MeshKind::Bevel=>6,MeshKind::Lamp(i)=>256+u16::from(i),MeshKind::Stack(i)=>512+u16::from(i)}}
+#[derive(Default)]
+struct Device {hud:Option<desktop_hud::Hud>,q:Option<Queries>,models:BTreeMap<Key,world_gpu::Model>,
+    sky:Option<sky::Sky>,overlay:overlay::Pipeline,world:Option<world_gpu::WorldPass>}
+impl Device{
+    fn draw(&mut self,s:&Shape,art:Option<&Art>)->Result<(),String>{
+        let metallic=match s.mesh{
+            MeshKind::Lamp(i)=>{let a=art.ok_or("unresolved lamp pose")?;if i as usize>=a.lamp_poses.len(){return Err("unresolved lamp pose".into())}a.lamp_metallic}
+            MeshKind::Stack(i)=>{if art.is_none_or(|a|i as usize>=a.layers.len()){return Err("unresolved sprite layer".into())}if s.material==Material::Metal{0.72}else{0.04}}
+            _=>if s.material==Material::Metal{0.72}else{0.04},
+        };
+        let r=s.roughness.unwrap_or(if s.material==Material::Metal{0.24}else{0.65});
+        let k=mesh_key(s.mesh);
+        if !self.models.contains_key(&k){
+            self.models.insert(k,world_gpu::Model::new(s.mesh,art)?);
+        }
+        self.world.as_ref().ok_or("world pass unavailable")?.draw(self.models.get(&k).ok_or("model unavailable")?,s,r,metallic);Ok(())
+    }
+}
+pub struct OfflineRenderer{
+    data:Option<Device>,owner:Owner,src:Sources,art:Option<Art>,last_frame:Option<FrameTag>,last:FrameTiming,
+    width:u32,height:u32,queries:bool,pub driver:String,pub hud_style:HudStyle,
+}
+fn zone(s:&str)->Result<i32,String>{match s{"deep-end"=>Ok(0),"dream-lab"=>Ok(1),"neighborhood"=>Ok(2),"lullaby"=>Ok(3),
+    "arcade"=>Ok(4),"broken-sky"=>Ok(5),_=>Err(format!("K4 unknown area {s}"))}}
+fn flip_rows<T>(buf:&mut[T],w:usize,h:usize){for j in 0..h/2{for i in 0..w{buf.swap(j*w+i,(h-1-j)*w+i);}}}
+impl OfflineRenderer{
+    pub fn new(w:u32,h:u32,root:&Root)->Result<Self,String>{
+        if !(16..=4096).contains(&w)||!(16..=4096).contains(&h){return Err("K4 invalid capture dimensions".into())}
+        let own=egl::Egl::new(w,h)?;Self::init(Owner::Pbuffer(own),w,h,root)
+    }
+    pub fn desktop(w:u32,h:u32,vsync:bool,root:&Root)->Result<Self,String>{
+        Self::init(Owner::Desktop(Window::gl_window(w,h,vsync)?),w,h,root)
+    }
+    fn init(owner:Owner,width:u32,height:u32,root:&Root)->Result<Self,String>{
+        owner.bind()?;let queries=match &owner{Owner::Desktop(_)=>require_symbols(Window::proc)?,Owner::Pbuffer(_)=>require_symbols(egl::Egl::proc)?};
+        let driver=gl::driver()?;let src=Sources::read(root)?;
+        Ok(Self{data:Some(Device::default()),owner,src,art:None,last_frame:None,last:FrameTiming::default(),width,height,queries,driver,hud_style:HudStyle::default()})
+    }
+    pub fn window(&mut self)->Result<&mut Window,String>{match &mut self.owner{Owner::Desktop(w)=>Ok(w),_=>Err("no desktop window".into())}}
+    pub fn last_timing(&self)->FrameTiming{self.last}
+    pub fn install_art(&mut self,a:Art)->Result<(),String>{
+        a.validate()?;self.owner.bind()?;let d=self.data.as_mut().ok_or("device closed")?;
+        d.models.retain(|k,_|*k<256);self.art=Some(a);Ok(())
+    }
+    pub fn default_fog_fragment(&self)->&str{&self.src.fog}
+    pub fn prepare_overlay(&mut self,g:u64,density:f32,source:Option<&str>)->Result<OverlayStamp,String>{
+        self.owner.bind()?;self.data.as_mut().ok_or("device closed")?.overlay.prepare(&self.src.vertex,source.unwrap_or(&self.src.fog),g,density)
+    }
+    pub fn commit_overlay(&mut self)->Option<OverlayStamp>{
+        self.owner.bind().ok()?;let stamp=self.data.as_mut()?.overlay.commit()?;self.last_frame=None;Some(stamp)
+    }
+    pub fn abort_overlay(&mut self){if self.owner.bind().is_ok(){if let Some(d)=&mut self.data{d.overlay.abort();}}}
+    pub fn active_overlay(&self)->Option<&OverlayStamp>{Some(&self.data.as_ref()?.overlay.active.as_ref()?.stamp)}
+    pub fn validate_fragment(&self,s:&str)->Result<(),String>{self.owner.bind()?;let id=shader(FRAG,s).map_err(|e|format!("fragment compile: {}",e.trim()))?;
+        unsafe{glDeleteShader(id)}Ok(())}
+    pub fn depth_metres(&self,t:&FrameTag)->Result<Vec<f32>,String>{
+        if self.last_frame.as_ref()!=Some(t){return Err("stale or missing depth surface".into())}self.owner.bind()?;
+        let (w,h)=(self.width,self.height);let mut out=vec![0f32;(w*h) as usize];
+        unsafe{glReadPixels(0,0,w as i32,h as i32,DEPTH_FMT,FLOAT,out.as_mut_ptr().cast());if glGetError()!=0{return Err("incomplete depth surface".into())}}
+        flip_rows(&mut out,w as usize,h as usize);for z in &mut out{*z=0.04*120.0/(120.0-*z*(120.0-0.04));}Ok(out)
+    }
+    pub fn warm_up(&mut self)->Result<(),String>{
+        self.owner.bind()?;let d=self.data.as_mut().ok_or("device closed")?;let(w,h)=(self.width,self.height);
+        if d.sky.is_none(){d.sky=Some(sky::Sky::new(&self.src.vertex,&self.src.sky)?)}
+        if d.hud.is_none()&&matches!(&self.owner,Owner::Desktop(_)){d.hud=Some(desktop_hud::Hud::new(&self.src.vertex,&self.src.hud)?)}
+        if d.world.is_none(){d.world=Some(world_gpu::WorldPass::new()?)}
+        let c=PlayerCamera::new([0.0,1.0,1.0],[0.0,1.0,-1.0],68.0);
+        unsafe{full_view(w,h);glDepthMask(1);glClearColor(0.1,0.2,0.3,1.0);glClearDepth(1.0);glClear(0x4100);}
+        if let Some(s)=&d.sky{s.draw(&c,0,0,true,w,h)}
+        d.world.as_mut().ok_or("world unavailable")?.begin(&c,w,h,None);
+        for (m,mat) in [(MeshKind::Box,Material::Matte),(MeshKind::Box,Material::Tile),(MeshKind::Sphere,Material::Glow),
+            (MeshKind::Bevel,Material::Metal),(MeshKind::Ring,Material::Metal),(MeshKind::Bell,Material::Metal),(MeshKind::Spindle,Material::Metal),(MeshKind::Crescent,Material::Glow)]{
+            let mut s=Shape::cube("warm",[0.0,1.0,-3.0],[2.0;3],[180;3],mat);s.mesh=m;d.draw(&s,self.art.as_ref())?;
+        }
+        d.world.as_ref().ok_or("world unavailable")?.end();unsafe{glFinish()}Ok(())
+    }
+    pub fn render(&mut self,v:&SceneView)->Result<Capture,String>{self.inner(v,None,true,Surface::Active)?.ok_or_else(||"capture unavailable".into())}
+    pub fn preview_overlay(&mut self,v:&SceneView)->Result<Capture,String>{self.inner(v,None,true,Surface::Preview)?.ok_or_else(||"staged capture unavailable".into())}
+    pub fn render_area(&mut self,v:&SceneView,a:&str,r:bool)->Result<Capture,String>{self.inner(v,Some((zone(a)?,r)),true,Surface::Active)?.ok_or_else(||"capture unavailable".into())}
+    pub fn benchmark_draw(&mut self,v:&SceneView)->Result<FrameTiming,String>{
+        if v.prompt.is_some(){return Err("no-readback workload cannot include CPU readback HUD".into())}
+        self.inner(v,None,false,Surface::Active)?;Ok(self.last)
+    }
+    pub fn timed_area(&mut self,v:&SceneView,a:&str,r:bool,capture:bool)->Result<(FrameTiming,Option<[u64;3]>),String>{
+        if v.prompt.is_some(){return Err("matched world-only profile requires HUD off".into())}
+        let z=zone(a)?;self.owner.bind()?;let d=self.data.as_mut().ok_or("device closed")?;
+        if self.queries&&d.q.is_none(){d.q=Queries::acquire();}
+        self.inner(v,Some((z,r)),capture,Surface::Active)?;
+        Ok((self.last,self.data.as_ref().and_then(|d|d.q.as_ref().map(|q|q.times()))))
+    }
+    pub fn draw_desktop(&mut self,v:&SceneView,a:&str,r:bool,n:Option<(HeartPhase,bool)>)->Result<(),String>{
+        if !matches!(&self.owner,Owner::Desktop(_)){return Err("no desktop surface".into())}
+        self.inner(v,Some((zone(a)?,r)),false,Surface::Desktop)?;
+        let t=Instant::now();let d=self.data.as_mut().ok_or("device closed")?;
+        if d.hud.is_none(){d.hud=Some(desktop_hud::Hud::new(&self.src.vertex,&self.src.hud)?)}
+        d.hud.as_mut().ok_or("HUD unavailable")?.draw(self.width,self.height,v.prompt.as_deref(),n,self.hud_style)?;
+        self.last.hud_pack_micros=t.elapsed().as_micros() as u64;
+        if unsafe{glGetError()}!=0{return Err("desktop GL error".into())}Ok(())
+    }
+    pub fn present_area(&mut self,v:&SceneView,a:&str,r:bool,n:Option<(HeartPhase,bool)>)->Result<(),String>{
+        self.draw_desktop(v,a,r,n)?;self.window()?.swap()
+    }
+    fn inner(&mut self,v:&SceneView,zone:Option<(i32,bool)>,capture:bool,surface:Surface)->Result<Option<Capture>,String>{
+        let start=Instant::now();self.last_frame=None;v.validate()?;let d=self.data.as_mut().ok_or("device closed")?;
+        {
+            let ov=if surface==Surface::Preview{Some(d.overlay.staged.as_ref().ok_or("K4 no pending overlay")?)}else{d.overlay.active.as_ref()};
+            if let Some(stage)=ov{if stage.stamp.generation!=v.tag.generation||stage.stamp.shader_sha256!=v.tag.shader{return Err("K4 overlay generation/shader mismatch".into())}}
+        }
+        self.owner.bind()?;let(w,h)=(self.width,self.height);
+        if let Some(q)=&d.q{q.mark(0)}
+        unsafe{full_view(w,h);glDepthMask(1);glClearColor(v.sky[0],v.sky[1],v.sky[2],1.0);glClearDepth(1.0);glClear(0x4100);}
+        if let Some((z,r))=zone{
+            if d.sky.is_none(){d.sky=Some(sky::Sky::new(&self.src.vertex,&self.src.sky)?)}
+            if let Some(s)=&d.sky{s.draw(&v.camera,z,v.tag.tick,r,w,h)}
+        }
+        if let Some(q)=&d.q{q.mark(1)}
+        let extra=match (&self.art,zone){(Some(a),Some((z,r)))=>a.extras(z,v.tag.tick,r),_=>Vec::new()};
+        if !v.shapes.is_empty()||!extra.is_empty(){
+            if d.world.is_none(){d.world=Some(world_gpu::WorldPass::new()?)}
+            d.world.as_mut().ok_or("world unavailable")?.begin(&v.camera,w,h,zone.map(|(z,_)|lighting_for_zone(z)));
+            for s in v.shapes.iter().chain(extra.iter()){d.draw(s,self.art.as_ref())?}
+            d.world.as_ref().ok_or("world unavailable")?.end();
+        }
+        if let Some(q)=&d.q{q.mark(2)}
+        let overlay=if surface==Surface::Preview{d.overlay.staged.as_ref()}else{d.overlay.active.as_ref()};
+        if let Some(o)=overlay{o.draw(w,h)?}
+        if let Some(q)=&d.q{q.mark(3)}
+        self.last=FrameTiming{submit_micros:start.elapsed().as_micros() as u64,..FrameTiming::default()};
+        if surface==Surface::Desktop{return Ok(None)}
+        if !capture{let t=Instant::now();unsafe{glFinish()}self.last.fence_micros=t.elapsed().as_micros() as u64;
+            if unsafe{glGetError()}!=0{return Err("benchmark GL completion error".into())}return Ok(None)}
+        let t=Instant::now();let mut depth=0f32;let mut pixels=vec![[0u8;4];(w*h) as usize];
+        unsafe{glReadPixels((w/2) as i32,(h/2) as i32,1,1,DEPTH_FMT,FLOAT,(&mut depth as *mut f32).cast());
+            glReadPixels(0,0,w as i32,h as i32,RGBA,BYTE,pixels.as_mut_ptr().cast());
+            let err=glGetError();if err!=0{return Err(format!("readback GL error 0x{err:x}"))}}
+        flip_rows(&mut pixels,w as usize,h as usize);self.last.readback_micros=t.elapsed().as_micros() as u64;
+        let pack=Instant::now();if let Some(s)=&v.prompt{hud::panel_impl(&mut pixels,w,h,s,false,self.hud_style)}
+        let out=Capture{tag:v.tag.clone(),origin:CaptureOrigin::Offscreen,width:w,height:h,pixels,renderer:self.driver.clone(),depth_center:depth};
+        out.require(&v.tag)?;if surface==Surface::Active{self.last_frame=Some(out.tag.clone())}
+        self.last.hud_pack_micros=pack.elapsed().as_micros() as u64;Ok(Some(out))
+    }
+}
+impl Drop for OfflineRenderer{
+    fn drop(&mut self){if let Some(data)=self.data.take(){if self.owner.prepare_destroy().is_ok(){drop(data)}else{std::mem::forget(data)}}}
+}

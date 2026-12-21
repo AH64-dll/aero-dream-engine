@@ -1,0 +1,116 @@
+#![dialect(Rust)]
+// Unit-space geometry. Indices are widened to u32 at upload. No library geometry service.
+// Cube UVs and spherical winding follow three-d-asset 0.10.0 TriMesh::{cube,sphere};
+// see retained vendor/three-d-asset/LICENSE*. The engine authored the other profiles.
+use super::{V3,Pixel};
+use std::f32::consts::{PI,TAU};
+#[derive(Default)]
+pub struct CpuMesh {
+    pub pos:Vec<V3>,pub normal:Vec<V3>,pub uv:Vec<[f32;2]>,pub color:Vec<Pixel>,pub ix:Vec<u32>,
+}
+pub fn dot(a:V3,b:V3)->f32 {a[0]*b[0]+a[1]*b[1]+a[2]*b[2]}
+pub fn sub(a:V3,b:V3)->V3 {[a[0]-b[0],a[1]-b[1],a[2]-b[2]]}
+pub fn cross(a:V3,b:V3)->V3 {[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]}
+pub fn norm(v:V3)->V3 {let r=1.0/dot(v,v).sqrt();[v[0]*r,v[1]*r,v[2]*r]}
+impl CpuMesh {
+    fn point(&mut self,v:V3,n:V3,u:f32,t:f32){self.pos.push(v);self.normal.push(n);self.uv.push([u,t]);}
+    fn cell(&mut self,k:u32,stride:u32){
+        self.ix.extend_from_slice(&[k,k+stride,k+1,k+stride,k+stride+1,k+1]);
+    }
+}
+pub fn ring()->CpuMesh {
+    let mut m=CpuMesh::default();
+    for i in 0..=36u32 { for j in 0..=10u32 {
+        let u=i as f32/36.0;let v=j as f32/10.0;let a=u*TAU;let b=v*TAU;
+        let r=0.79+0.21*b.cos();
+        m.point([r*a.cos(),r*a.sin(),0.21*b.sin()],[b.cos()*a.cos(),b.cos()*a.sin(),b.sin()],u,v);
+        if i<36&&j<10 {m.cell(i*11+j,11);}
+    }}
+    m
+}
+pub fn bevel()->CpuMesh {
+    let mut m=CpuMesh::default();
+    let points=[-1.0,-0.96,-0.90,-0.82,0.82,0.90,0.96,1.0];
+    for face in 0..6 {
+        let base=m.pos.len() as u32;
+        for i in 0..8 {for j in 0..8 {
+            let a:f32=points[i];let b:f32=points[j];
+            let v=match face {0=>[a,b,1.0],1=>[-a,b,-1.0],2=>[1.0,b,-a],3=>[-1.0,b,a],4=>[a,1.0,-b],_=>[a,-1.0,b]};
+            let core=[v[0].clamp(-0.82,0.82),v[1].clamp(-0.82,0.82),v[2].clamp(-0.82,0.82)];
+            let n=norm(sub(v,core));
+            m.point([core[0]+0.18*n[0],core[1]+0.18*n[1],core[2]+0.18*n[2]],n,a*0.5+0.5,b*0.5+0.5);
+            if i<7 && j<7 {m.cell(base+(i*8+j) as u32,8);}
+        }}
+    }
+    m
+}
+// Only called with the following two fixed profiles.
+fn turned(profile:&[(f32,f32)])->CpuMesh {
+    let mut m=CpuMesh::default();
+    for i in 0..profile.len() {
+        let (h,r)=profile[i];let prev=profile[i.saturating_sub(1)];
+        let next=profile[(i+1).min(profile.len()-1)];
+        let dy=next.0-prev.0;let dr=next.1-prev.1;
+        for j in 0..=32 {
+            let u=j as f32/32.0;let a=u*TAU;let (s,c)=a.sin_cos();
+            m.point([r*c,h,r*s],norm([dy*c,-dr,dy*s]),u,(h+1.0)*0.5);
+            if i+1<profile.len()&&j<32 {
+                let k=(i*33+j) as u32;
+                if r>0.0 {m.ix.extend_from_slice(&[k,k+33,k+1]);}
+                if profile[i+1].1>0.0 {m.ix.extend_from_slice(&[k+1,k+33,k+34]);}
+            }
+        }
+    }
+    m
+}
+pub fn bell()->CpuMesh {turned(&[(-1.0,0.0),(-1.0,0.97),(-0.88,1.0),(-0.68,0.80),(-0.37,0.68),(0.4,0.58),(0.73,0.46),(0.95,0.26),(1.0,0.0)])}
+pub fn spindle()->CpuMesh {turned(&[(-1.0,0.0),(-0.8,0.12),(-0.23,0.72),(0.16,1.0),(0.37,0.98),(0.70,0.72),(0.87,0.44),(1.0,0.0)])}
+pub fn crescent()->CpuMesh {
+    let mut m=CpuMesh::default();
+    for i in 0..=32u32 {
+        let u=i as f32/32.0;let a=(0.30+1.40*u)*PI;
+        let radius=0.018+0.30*(u*PI).sin();let slope=0.30/1.40*(u*PI).cos();
+        let (sa,ca)=a.sin_cos();
+        for j in 0..=12u32 {
+            let v=j as f32/12.0;let b=v*TAU;let (sb,cb)=b.sin_cos();let r=0.68+radius*cb;
+            m.point([ca*r+0.10,sa*r,radius*sb],norm([ca*cb+sa*slope/r,sa*cb-ca*slope/r,sb]),u,v);
+            if i<32&&j<12 {let k=i*13+j;m.ix.extend_from_slice(&[k,k+13,k+1,k+1,k+13,k+14]);}
+        }
+    }
+    m
+}
+pub fn sphere()->CpuMesh {
+    let mut m=CpuMesh::default();m.pos.push([0.0,0.0,1.0]);m.normal.push([0.0,0.0,1.0]);
+    for j in 0..32u32 {m.ix.extend_from_slice(&[0,1+j,1+(j+1)%32]);}
+    for i in 0..15u32 {
+        let t=PI*(i+1) as f32/16.0;
+        for j in 0..32u32 {
+            let p=PI*j as f32/16.0;let v=[t.sin()*p.cos(),t.sin()*p.sin(),t.cos()];
+            m.pos.push(v);m.normal.push(v);
+            if i<14 {
+                let a=1+32*i;let b=a+32;let k=(j+1)%32;
+                m.ix.extend_from_slice(&[a+j,b+k,a+k,b+k,a+j,b+j]);
+            }
+        }
+    }
+    m.pos.push([0.0,0.0,-1.0]);m.normal.push([0.0,0.0,-1.0]);
+    for j in 0..32u32 {m.ix.extend_from_slice(&[449+j,481,449+(j+1)%32]);}
+    m
+}
+pub fn cube()->CpuMesh {
+    // Vertex ids encode positive x,y,z in bits 2,1,0. Each face is independent.
+    let corners=[[6,2,7,3,7,2],[0,4,5,5,1,0],[4,0,6,2,6,0],[1,5,7,7,3,1],[4,6,7,7,5,4],[2,0,3,1,3,0]];
+    // Integer UV grid with columns of width 1/4 and rows of height 1/3.
+    let tex=[[(1,0),(1,1),(2,0),(2,1),(2,0),(1,1)],[(1,2),(1,3),(2,3),(2,3),(2,2),(1,2)],
+        [(0,2),(1,2),(0,1),(1,1),(0,1),(1,2)],[(2,2),(3,2),(3,1),(3,1),(2,1),(2,2)],
+        [(4,2),(4,1),(3,1),(3,1),(3,2),(4,2)],[(1,1),(1,2),(2,1),(2,2),(2,1),(1,2)]];
+    let normals=[[0.0,1.0,0.0],[0.0,-1.0,0.0],[0.0,0.0,-1.0],[0.0,0.0,1.0],[1.0,0.0,0.0],[-1.0,0.0,0.0]];
+    let mut m=CpuMesh::default();
+    for face in 0..6 {for k in 0..6 {
+        let id=corners[face][k];
+        let p=[if id&4!=0{1.0}else{-1.0},if id&2!=0{1.0}else{-1.0},if id&1!=0{1.0}else{-1.0}];
+        let (u,v)=tex[face][k];m.point(p,normals[face],u as f32/4.0,v as f32/3.0);
+        m.ix.push((face*6+k) as u32);
+    }}
+    m
+}
