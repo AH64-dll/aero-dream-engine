@@ -58,3 +58,9 @@ Press P / Start, then Tab / Back. Use Q and E or the shoulder buttons to browse.
 Use `--preferences settings.json` with an existing JSON file (initially `{}` is enough) to save applied settings across sessions. With `--settings` or neither option, changes apply only to the current session. The command-line `--reduced-motion` overrides the preference. If another instance has changed the preferences, cancel and reopen the game before editing again.
 
 Run the interactive smoke test under a private display with `xvfb-run -a bash integration/options_smoke.sh ../target/release/aero-app direct`. Repeat with `copy` for the CPU presentation path.
+
+### Interrupted saves
+
+The player reads back staged bytes after syncing, before publishing a generation. If an interactive exit cannot save, the session pauses. Free space or restore access and press F / Y to retry. Resume with P / Start. To discard unsaved changes after a failed exit, hold the slide key and press the quit key. The defaults are Left Ctrl and Esc. A repeated window close attempts to save again.
+
+Standard tests interrupt separate writer processes at eight stages, check rejected readbacks and verify recovery after defeat. To exercise real filesystem exhaustion in the Debian development checkout, run `unshare --mount --propagation private bash integration/full_disk.sh --desktop` as root from the source tree after a release build. It uses a temporary 64 KiB memory filesystem and runs the player and tests as uid 1000 via ../run. When running graphics tests with `--include-ignored`, pass `--skip no_space_preserves_previous_generation` because that test runs separately on the isolated filesystem.

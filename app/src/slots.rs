@@ -158,3 +158,100 @@ fn stale_writer_torn_write_and_explicit_recovery() {
     assert_eq!(fs::read(path(&dir, 2)).unwrap(), b"{");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn defeat_retry_and_single_reward_survive_generations() {
+    use aero_simulation::adventure::{parse_adventure_input, AdventureInput};
+    let dir = std::env::temp_dir().join(format!("aero-defeat-{}", crate::session_identity()));
+    fs::create_dir(&dir).unwrap();
+    let moves = parse_adventure_input(crate::adventure::ROUTE).unwrap();
+    let (mut slot, mut a) = Slot::open(&dir, None).unwrap();
+    for cmd in &moves[..660] {
+        a.step(*cmd).unwrap();
+    }
+    assert_eq!(a.view().area, "lullaby");
+    // Stand at the heart until the window closes and three slams land.
+    for _ in 0..1000 {
+        a.step(Default::default()).unwrap();
+        if a.view().hp == 0 {
+            break;
+        }
+    }
+    assert_eq!(a.view().hp, 0);
+    assert_eq!(a.view().prompt.as_deref(), Some("retry"));
+    slot.publish(&a).unwrap();
+    let mut b = Slot::open(&dir, None).unwrap().1;
+    assert_eq!(a.view(), b.view());
+    let mut retries = 0;
+    for i in 0..610 {
+        let cmd = AdventureInput {
+            retry: i == 0,
+            ..Default::default()
+        };
+        let events = a.step(cmd).unwrap();
+        assert_eq!(events, b.step(cmd).unwrap());
+        retries += events.iter().filter(|e| e.kind == "retry").count();
+        if i == 0 {
+            slot.publish(&b).unwrap();
+            b = Slot::open(&dir, None).unwrap().1;
+        }
+        if retries > 0 {
+            break;
+        }
+    }
+    assert_eq!(retries, 1);
+    assert_eq!(b.view().hp, 3);
+    assert_eq!(b.view(), a.view());
+    assert_eq!(b.view().stamps, 0);
+    let mut winner = Adventure::new();
+    let mut rewards = 0;
+    for cmd in moves {
+        let events = winner.step(cmd).unwrap();
+        if events.iter().any(|e| e.kind == "stamp") {
+            rewards += 1;
+            slot.publish(&winner).unwrap();
+            let restored = Slot::open(&dir, None).unwrap().1;
+            assert_eq!(restored.view(), winner.view());
+            winner = restored;
+        }
+    }
+    assert_eq!(rewards, 1);
+    for _ in 0..120 {
+        let events = winner
+            .step(AdventureInput {
+                interact: true,
+                retry: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!events.iter().any(|e| e.kind == "stamp"));
+    }
+    assert_eq!(winner.view().stamps, 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn incompatible_progress_is_preserved_for_explicit_recovery() {
+    let dir = std::env::temp_dir().join(format!("aero-schema-{}", crate::session_identity()));
+    fs::create_dir(&dir).unwrap();
+    let (mut slot, a) = Slot::open(&dir, None).unwrap();
+    slot.publish(&a).unwrap();
+    slot.publish(&a).unwrap();
+    let last = path(&dir, 2);
+    let raw = fs::read(&last).unwrap();
+    for (key, value) in [
+        ("format", json!("aero-progress/999")),
+        ("layout", json!("other")),
+        ("sha256", json!("bad")),
+        ("generation", json!(3)),
+    ] {
+        let mut j: Value = serde_json::from_slice(&raw).unwrap();
+        j[key] = value;
+        let bytes = serde_json::to_vec(&j).unwrap();
+        fs::write(&last, &bytes).unwrap();
+        assert!(Slot::open(&dir, None).is_err());
+        assert_eq!(Slot::open(&dir, Some(1)).unwrap().1.view(), a.view());
+        assert_eq!(fs::read(&last).unwrap(), bytes);
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

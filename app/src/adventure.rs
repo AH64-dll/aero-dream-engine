@@ -736,6 +736,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
     let mut caption = None;
     let mut paused = false;
     let mut saved_tick = None;
+    let mut exit_failed = false;
     let mut pause_message = String::new();
     let t0 = Instant::now();
     let mut last = t0;
@@ -753,14 +754,55 @@ pub fn play(args: &[String]) -> Result<(), String> {
         }
         .poll();
         let polled = Instant::now();
-        if k.close_requested || (k.quit && options.is_none()) {
-            break;
+        let closing = k.close_requested || (k.quit && options.is_none());
+        if closing {
+            // A second OS close notification must never silently discard progress.
+            if exit_failed && k.quit && k.slide && !k.unfocused && !k.close_requested {
+                return Err("player chose to exit with unsaved changes".into());
+            }
+            if let Some(active) = slot.as_mut().filter(|_| saved_tick != Some(a.tick())) {
+                match active.publish(&a) {
+                    Ok(id) => {
+                        saved_tick = Some(a.tick());
+                        println!("Saved progress generation {id}");
+                        break;
+                    }
+                    Err(error) => {
+                        eprintln!("Exit postponed, save failed: {error}");
+                        exit_failed = true;
+                        paused = true;
+                        options = None;
+                        reduced = force_reduced || settings.reduced_motion;
+                        g.hud_style = aero_presentation::HudStyle {
+                            scale: settings.text_scale,
+                            contrast: settings.high_contrast,
+                        };
+                        let reason = if error.contains("stale slot writer") {
+                            "NEWER SAVE EXISTS"
+                        } else if error.contains("os error 28") {
+                            "DISK FULL"
+                        } else {
+                            "CHECK SAVE FOLDER"
+                        };
+                        pause_message=format!("SAVE FAILED: {reason}\n{} / Y    RETRY SAVE\nHOLD {} AND PRESS {} TO DISCARD",
+                            menu::key(&settings,"interact"),menu::key(&settings,"slide"),menu::key(&settings,"quit"));
+                        let host = match copy.as_mut() {
+                            Some(w) => w,
+                            None => g.window()?,
+                        };
+                        host.set_title("Aero Engine | SAVE FAILED")?;
+                    }
+                }
+            } else {
+                break;
+            }
         }
         let was_editing = options.is_some();
-        let toggled = k.pause && !was_editing && prescribed.is_none() && !k.unfocused;
+        let toggled = !closing && k.pause && !was_editing && prescribed.is_none() && !k.unfocused;
 
         if toggled {
             paused = !paused;
+            exit_failed = false;
             pending = PendingInput::default();
             let save_key = menu::key(&settings, "interact");
             pause_message = if saved_tick == Some(a.tick()) {
@@ -830,7 +872,7 @@ pub fn play(args: &[String]) -> Result<(), String> {
                             }
                         }
                     }
-                } else if k.swap && !toggled {
+                } else if k.swap && !toggled && !closing && !exit_failed {
                     options = Some(Menu::new(&settings));
                 }
                 let preview = options.as_ref().map_or(&settings, |m| &m.draft);
@@ -839,16 +881,27 @@ pub fn play(args: &[String]) -> Result<(), String> {
                     scale: preview.text_scale,
                     contrast: preview.high_contrast,
                 };
-                if k.interact && !toggled && !was_editing && options.is_none() {
+                if k.interact && !closing && !toggled && !was_editing && options.is_none() {
                     if let Some(slot) = &mut slot {
                         if saved_tick != Some(a.tick()) {
                             pause_message = match slot.publish(&a) {
                                 Ok(id) => {
                                     saved_tick = Some(a.tick());
+                                    if exit_failed {
+                                        exit_failed = false;
+                                        let host = match copy.as_mut() {
+                                            Some(w) => w,
+                                            None => g.window()?,
+                                        };
+                                        host.set_title("Aero Engine | PAUSED")?;
+                                    }
                                     format!("SAVED GENERATION {id}")
                                 }
                                 Err(e) => {
                                     eprintln!("Save failed: {e}");
+                                    if exit_failed {
+                                        continue;
+                                    }
                                     format!(
                                         "SAVE FAILED\n{} / Y    RETRY",
                                         menu::key(&settings, "interact")
@@ -862,6 +915,11 @@ pub fn play(args: &[String]) -> Result<(), String> {
                 let mut view = scene_options(&a, &profile, reduced)?;
                 view.prompt = Some(if let Some(editor) = &options {
                     editor.prompt(&settings)
+                } else if exit_failed {
+                    format!(
+                        "PAUSED\n{pause_message}\n{} / START    RESUME",
+                        menu::key(&settings, "pause")
+                    )
                 } else {
                     format!(
                         "PAUSED\n{pause_message}\n{} / BACK    OPTIONS\n{} / START    RESUME",
